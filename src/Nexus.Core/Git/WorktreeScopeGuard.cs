@@ -1,0 +1,89 @@
+using System.Diagnostics;
+
+namespace Nexus.Core.Git;
+
+// FR-12: reject a task if the agent touched files outside its owns_files glob.
+// The baseline is the worktree HEAD right after contract files (interface + test) were
+// committed — NexusOrchestrator commits those before spawning the agent, so they never
+// show up as "agent-touched" here.
+public static class WorktreeScopeGuard
+{
+    // Commits whatever is currently sitting in the worktree (the just-written contract
+    // files) and returns the resulting commit hash to use as the scope-check baseline.
+    public static async Task<string> CommitBaselineAsync(string worktreePath, string message, CancellationToken ct)
+    {
+        await GitAsync(worktreePath, ["add", "-A"], ct);
+        await GitWithIdentityAsync(worktreePath, ["commit", "-m", message, "--allow-empty"], ct);
+        return (await GitAsync(worktreePath, ["rev-parse", "HEAD"], ct)).Trim();
+    }
+
+    // Returns the files the agent touched (committed or still pending) that fall outside ownsFiles.
+    public static async Task<IReadOnlyList<string>> GetOutOfScopeFilesAsync(
+        string worktreePath, string baselineHash, IReadOnlyList<string> ownsFiles, CancellationToken ct)
+    {
+        var changed = new HashSet<string>(StringComparer.Ordinal);
+
+        var committed = await GitAsync(worktreePath, ["diff", "--name-only", baselineHash, "HEAD"], ct);
+        foreach (var line in committed.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            changed.Add(line.Trim());
+
+        // --untracked-files=all: without it, git collapses a wholly-new directory into one
+        // line (e.g. "?? src/main/") instead of listing each file inside it.
+        var uncommitted = await GitAsync(worktreePath, ["status", "--porcelain", "--untracked-files=all"], ct);
+        foreach (var line in uncommitted.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            // "status --porcelain" lines are "XY path" or "XY orig -> new" for renames.
+            var path = line.Length > 3 ? line[3..] : line;
+            var arrow = path.IndexOf(" -> ", StringComparison.Ordinal);
+            if (arrow >= 0) path = path[(arrow + 4)..];
+            changed.Add(path.Trim().Trim('"'));
+        }
+
+        return changed
+            .Where(f => f.Length > 0 && !ownsFiles.Any(pattern => GlobMatch.Matches(pattern, f)))
+            .ToList();
+    }
+
+    private static Task<string> GitAsync(string workDir, string[] args, CancellationToken ct) =>
+        RunGitAsync(workDir, args, withIdentity: false, ct);
+
+    private static Task<string> GitWithIdentityAsync(string workDir, string[] args, CancellationToken ct) =>
+        RunGitAsync(workDir, args, withIdentity: true, ct);
+
+    private static async Task<string> RunGitAsync(string workDir, string[] args, bool withIdentity, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = "git",
+            WorkingDirectory = workDir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        if (withIdentity)
+        {
+            psi.Environment["GIT_AUTHOR_NAME"] = "nexus";
+            psi.Environment["GIT_AUTHOR_EMAIL"] = "nexus@local";
+            psi.Environment["GIT_COMMITTER_NAME"] = "nexus";
+            psi.Environment["GIT_COMMITTER_EMAIL"] = "nexus@local";
+        }
+
+        foreach (var a in args) psi.ArgumentList.Add(a);
+
+        using var process = Process.Start(psi)
+            ?? throw new InvalidOperationException("Failed to start git process");
+
+        using var kill = ct.Register(() => { try { process.Kill(entireProcessTree: true); } catch { } });
+
+        var stdout = await process.StandardOutput.ReadToEndAsync(ct);
+        var stderr = await process.StandardError.ReadToEndAsync(ct);
+        await process.WaitForExitAsync(ct);
+
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"git {string.Join(" ", args)} failed: {stderr.Trim()}");
+
+        return stdout;
+    }
+}

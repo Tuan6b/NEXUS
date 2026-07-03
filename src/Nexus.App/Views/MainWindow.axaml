@@ -136,6 +136,18 @@
                                     <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
                                                Foreground="#CDD6F4" FontSize="13"/>
                                     <TextBlock Text="Done" Foreground="#A6E3A1" FontSize="11"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Spacing="4">
+                                        <Button Content="Approve"
+                                                Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).ApproveCommand}"
+                                                CommandParameter="{Binding TaskId}"
+                                                Padding="8,3" FontSize="11"
+                                                Background="#A6E3A1" Foreground="#1E1E2E"/>
+                                        <Button Content="Reject"
+                                                Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).RejectCommand}"
+                                                CommandParameter="{Binding TaskId}"
+                                                Padding="8,3" FontSize="11"
+                                                Background="#F38BA8" Foreground="#1E1E2E"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                         </DataTemplate>

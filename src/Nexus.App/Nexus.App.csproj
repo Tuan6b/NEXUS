@@ -28,5 +28,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Nexus.Core\Nexus.Core.csproj" />
     <ProjectReference Include="..\Nexus.State\Nexus.State.csproj" />
+    <ProjectReference Include="..\Nexus.Mcp\Nexus.Mcp.csproj" />
   </ItemGroup>
 </Project>

@@ -3,6 +3,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Nexus.Core.Domain;
+using Nexus.Core.Git;
 using TaskStatus = Nexus.Core.Domain.TaskStatus;
 
 namespace Nexus.App.ViewModels;
@@ -56,6 +57,45 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     private bool CanSubmit() => !IsSubmitting && !string.IsNullOrWhiteSpace(TaskInput);
+
+    // UC-07 Approve — minimal pass, no diff viewer yet: merges the worktree into the real
+    // project repo (FR-28) after the dev-edit guard (FR-29/UC-08) runs.
+    [RelayCommand]
+    private async Task ApproveAsync(string taskId)
+    {
+        if (_host is null) return;
+        try
+        {
+            await _host.ApproveTaskAsync(taskId);
+            Log($"Task '{taskId}' approved and merged into the project repo");
+        }
+        catch (DevEditConflictException ex)
+        {
+            // UC-08: dev edited a file the agent also touched. Full 3-choice resolution UI
+            // is a follow-up — for now, surface it and leave the worktree untouched.
+            Log($"[Conflict] {ex.Message}");
+        }
+        catch (InvalidOperationException ex)
+        {
+            Log($"[Error] {ex.Message}");
+        }
+    }
+
+    // UC-07 Reject: discard the worktree, do not merge.
+    [RelayCommand]
+    private async Task RejectAsync(string taskId)
+    {
+        if (_host is null) return;
+        try
+        {
+            await _host.RejectTaskAsync(taskId);
+            Log($"Task '{taskId}' rejected — worktree discarded");
+        }
+        catch (InvalidOperationException ex)
+        {
+            Log($"[Error] {ex.Message}");
+        }
+    }
 
     partial void OnTaskInputChanged(string value) => SubmitCommand.NotifyCanExecuteChanged();
     partial void OnIsSubmittingChanged(bool value) => SubmitCommand.NotifyCanExecuteChanged();

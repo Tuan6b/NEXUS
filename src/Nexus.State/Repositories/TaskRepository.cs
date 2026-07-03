@@ -14,15 +14,16 @@ public sealed class TaskRepository
     public async Task UpsertAsync(TaskItem task)
     {
         await _conn.ExecuteAsync("""
-            INSERT INTO Tasks (Id, AgentId, Status, ProgressPercent, OwnsFiles, DependsOn, RetryCount)
-            VALUES (@Id, @AgentId, @Status, @ProgressPercent, @OwnsFiles, @DependsOn, @RetryCount)
+            INSERT INTO Tasks (Id, AgentId, Status, ProgressPercent, OwnsFiles, DependsOn, RetryCount, RunId)
+            VALUES (@Id, @AgentId, @Status, @ProgressPercent, @OwnsFiles, @DependsOn, @RetryCount, @RunId)
             ON CONFLICT(Id) DO UPDATE SET
                 AgentId = excluded.AgentId,
                 Status = excluded.Status,
                 ProgressPercent = excluded.ProgressPercent,
                 OwnsFiles = excluded.OwnsFiles,
                 DependsOn = excluded.DependsOn,
-                RetryCount = excluded.RetryCount
+                RetryCount = excluded.RetryCount,
+                RunId = excluded.RunId
             """,
             new
             {
@@ -32,7 +33,8 @@ public sealed class TaskRepository
                 task.ProgressPercent,
                 OwnsFiles = string.Join("|", task.OwnsFiles),
                 DependsOn = string.Join("|", task.DependsOn),
-                task.RetryCount
+                task.RetryCount,
+                task.RunId
             });
     }
 
@@ -64,7 +66,8 @@ public sealed class TaskRepository
         r.ProgressPercent,
         r.OwnsFiles.Length > 0 ? r.OwnsFiles.Split('|') : Array.Empty<string>(),
         r.DependsOn.Length > 0 ? r.DependsOn.Split('|') : Array.Empty<string>(),
-        r.RetryCount);
+        r.RetryCount,
+        r.RunId);
 
     private sealed class TaskRow
     {
@@ -75,5 +78,6 @@ public sealed class TaskRepository
         public string OwnsFiles { get; set; } = "";
         public string DependsOn { get; set; } = "";
         public int RetryCount { get; set; }
+        public string RunId { get; set; } = "";
     }
 }

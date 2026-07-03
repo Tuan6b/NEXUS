@@ -7,4 +7,5 @@ public record TaskItem(
     int ProgressPercent,
     string[] OwnsFiles,
     string[] DependsOn,
-    int RetryCount);
+    int RetryCount,
+    string RunId = "");

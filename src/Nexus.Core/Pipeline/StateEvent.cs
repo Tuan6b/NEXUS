@@ -22,3 +22,15 @@ public record TaskStatusChangedEvent(string TaskId, TaskStatus NewStatus) : Stat
 public record ContractPublishedEvent(string Module, string Method, string Signature) : StateEvent;
 
 public record HeartbeatEvent(string TaskId, DateTimeOffset Timestamp) : StateEvent;
+
+public record RunStartedEvent(
+    string RunId,
+    string Instruction,
+    string[] Modules,
+    string? BaseCommitHash) : StateEvent;
+
+public record RunCompletedEvent(
+    string RunId,
+    string[] DoneModules,
+    string[] FailedModules,
+    DateTimeOffset CompletedAt) : StateEvent;
