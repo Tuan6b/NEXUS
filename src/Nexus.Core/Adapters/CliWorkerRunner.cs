@@ -44,6 +44,7 @@ internal static class CliWorkerRunner
             DiffPath: null,
             RawStdout: stdout,
             Error: $"Agent exited (code {process.ExitCode}) without reporting completion via MCP. " +
-                   $"stderr: {stderr.Trim()}");
+                   $"stderr: {stderr.Trim()}",
+            Kind: Quality.WorkerVerifier.IsQuota("", stdout + stderr) ? FailureKind.Quota : FailureKind.NoReport);
     }
 }

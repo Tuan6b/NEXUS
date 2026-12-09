@@ -2,8 +2,10 @@ using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Nexus.Core.Adapters;
 using Nexus.Core.Domain;
 using Nexus.Core.Git;
+using Nexus.Core.Settings;
 using TaskStatus = Nexus.Core.Domain.TaskStatus;
 
 namespace Nexus.App.ViewModels;
@@ -23,6 +25,29 @@ public partial class MainWindowViewModel : ObservableObject
     // UC-03 step 3 / FR-32: activity log, newest entry first
     public ObservableCollection<string> ActivityLog { get; } = new();
 
+    // ── UC-07/08 review panel state ──
+    [ObservableProperty] private bool _isReviewOpen;
+    [ObservableProperty] private string _reviewTaskId = "";
+    [ObservableProperty] private string _reviewText = "";
+    [ObservableProperty] private string _feedbackText = "";
+    [ObservableProperty] private bool _hasConflict;
+    [ObservableProperty] private string _conflictSummary = "";
+    private IReadOnlyList<string> _conflictFiles = [];
+
+    // ── UC-09 settings / UC-10 agents panel state ──
+    [ObservableProperty] private bool _isSettingsOpen;
+    [ObservableProperty] private string _settingsProjectRoot = "";
+    [ObservableProperty] private string _settingsMaxConcurrent = "5";
+    [ObservableProperty] private string _settingsMaxRetries = "3";
+    [ObservableProperty] private string _settingsWorkerAdapter = "auto";
+    [ObservableProperty] private string _settingsWorkerModel = "";
+    [ObservableProperty] private string _settingsFallbackModels = "";
+    [ObservableProperty] private string _settingsCoordinatorModel = "";
+    [ObservableProperty] private string _settingsErrors = "";
+    public IReadOnlyList<string> WorkerAdapterChoices => NexusSettings.KnownAdapters;
+    public ObservableCollection<AgentEntryViewModel> InstallableAgents { get; } =
+        new(AgentCatalog.Entries.Select(e => new AgentEntryViewModel(e)));
+
     public void SetHost(AppHost host)
     {
         _host = host;
@@ -31,6 +56,7 @@ public partial class MainWindowViewModel : ObservableObject
         _host.TaskProgressUpdated += OnTaskProgressUpdated;
         _host.AgentRegistered += OnAgentRegistered;
         _host.TasksRestored += OnTasksRestored;
+        _host.ActivityLogged += Log;
     }
 
     [RelayCommand(CanExecute = nameof(CanSubmit))]
@@ -45,9 +71,10 @@ public partial class MainWindowViewModel : ObservableObject
             await _host.SubmitTaskAsync(submitted);
             TaskInput = "";
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex)
         {
-            // UC-01 Alt 4a: circular dependency or other submit-time validation error
+            // UC-01 Alt 4a / Exc 3a: circular dependency, unparseable coordinator output, etc.
+            // Input is kept so the dev can retry.
             Log($"[Error] {ex.Message}");
         }
         finally
@@ -58,47 +85,211 @@ public partial class MainWindowViewModel : ObservableObject
 
     private bool CanSubmit() => !IsSubmitting && !string.IsNullOrWhiteSpace(TaskInput);
 
-    // UC-07 Approve — minimal pass, no diff viewer yet: merges the worktree into the real
-    // project repo (FR-28) after the dev-edit guard (FR-29/UC-08) runs.
+    partial void OnTaskInputChanged(string value) => SubmitCommand.NotifyCanExecuteChanged();
+    partial void OnIsSubmittingChanged(bool value) => SubmitCommand.NotifyCanExecuteChanged();
+
+    // ── UC-07 Review & approve ─────────────────────────────────────────────────
+
     [RelayCommand]
-    private async Task ApproveAsync(string taskId)
+    private async Task ReviewAsync(string taskId)
     {
         if (_host is null) return;
+        OpenReview(taskId);
+        await Guard(async () => ReviewText = await _host.GetTaskDiffAsync(taskId));
+    }
+
+    [RelayCommand]
+    private Task ApproveAsync(string? taskId) => MergeAsync(taskId ?? ReviewTaskId, MergeResolution.Guard);
+
+    // UC-08 choices, offered only after the guard reported a conflict.
+    [RelayCommand] private Task KeepMineAsync() => MergeAsync(ReviewTaskId, MergeResolution.KeepMine);
+    [RelayCommand] private Task TakeAgentAsync() => MergeAsync(ReviewTaskId, MergeResolution.TakeAgent);
+
+    [RelayCommand]
+    private async Task ViewBothDiffsAsync()
+    {
+        if (_host is null) return;
+        await Guard(async () => ReviewText = await _host.GetConflictDiffAsync(ReviewTaskId, _conflictFiles));
+    }
+
+    private async Task MergeAsync(string taskId, MergeResolution resolution)
+    {
+        if (_host is null || taskId.Length == 0) return;
         try
         {
-            await _host.ApproveTaskAsync(taskId);
-            Log($"Task '{taskId}' approved and merged into the project repo");
+            var outcome = await _host.ApproveTaskAsync(taskId, resolution);
+            Log($"Task '{taskId}' approved — {outcome.CopiedFiles.Count} file(s) merged into the project repo" +
+                (outcome.SkippedConflicts.Count > 0 ? $"; kept your version of {string.Join(", ", outcome.SkippedConflicts)}" : ""));
+            if (outcome.DevEditedOtherFiles)
+                Log($"[Notice] The project changed outside '{taskId}''s files since the run started — merged anyway (no overlap).");
+            if (ReviewTaskId == taskId) CloseReview();
         }
         catch (DevEditConflictException ex)
         {
-            // UC-08: dev edited a file the agent also touched. Full 3-choice resolution UI
-            // is a follow-up — for now, surface it and leave the worktree untouched.
+            // UC-08 step 3: stop, show the contested files and the three choices.
+            OpenReview(taskId);
+            _conflictFiles = ex.ConflictingFiles;
+            HasConflict = true;
+            ConflictSummary = $"You edited files this agent is about to merge:\n  {string.Join("\n  ", ex.ConflictingFiles)}";
+            ReviewText = "Choose: keep your version, take the agent's version, or view both diffs. Close to postpone — the worktree is kept.";
             Log($"[Conflict] {ex.Message}");
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex)
         {
             Log($"[Error] {ex.Message}");
         }
     }
 
-    // UC-07 Reject: discard the worktree, do not merge.
+    // UC-07 Alt 3a: respawn the agent with feedback.
     [RelayCommand]
-    private async Task RejectAsync(string taskId)
+    private async Task RequestFixAsync()
     {
         if (_host is null) return;
-        try
+        if (string.IsNullOrWhiteSpace(FeedbackText))
         {
-            await _host.RejectTaskAsync(taskId);
-            Log($"Task '{taskId}' rejected — worktree discarded");
+            Log("[Error] Write feedback for the agent before requesting a fix.");
+            return;
         }
-        catch (InvalidOperationException ex)
+        var taskId = ReviewTaskId;
+        var feedback = FeedbackText.Trim();
+        await Guard(async () =>
         {
-            Log($"[Error] {ex.Message}");
+            await _host.RequestFixAsync(taskId, feedback);
+            Log($"Task '{taskId}' sent back for a fix: \"{feedback}\"");
+            CloseReview();
+        });
+    }
+
+    // UC-07 Alt 3b
+    [RelayCommand]
+    private async Task RejectAsync(string? taskId)
+    {
+        if (_host is null) return;
+        var id = taskId ?? ReviewTaskId;
+        await Guard(async () =>
+        {
+            await _host.RejectTaskAsync(id);
+            Log($"Task '{id}' rejected — worktree discarded");
+            if (ReviewTaskId == id) CloseReview();
+        });
+    }
+
+    [RelayCommand]
+    private void CloseReview()
+    {
+        IsReviewOpen = false;
+        HasConflict = false;
+        _conflictFiles = [];
+        FeedbackText = "";
+    }
+
+    private void OpenReview(string taskId)
+    {
+        ReviewTaskId = taskId;
+        ReviewText = "Loading diff…";
+        HasConflict = false;
+        ConflictSummary = "";
+        IsReviewOpen = true;
+    }
+
+    // ── UC-09 Configure settings / UC-10 agents ────────────────────────────────
+
+    [RelayCommand]
+    private async Task OpenSettingsAsync()
+    {
+        if (_host is null) return;
+        var s = _host.Settings;
+        SettingsProjectRoot = s.ProjectRoot ?? "";
+        SettingsMaxConcurrent = s.MaxConcurrent.ToString();
+        SettingsMaxRetries = s.MaxRetries.ToString();
+        SettingsWorkerAdapter = s.WorkerAdapter;
+        SettingsWorkerModel = s.WorkerModel ?? "";
+        SettingsFallbackModels = string.Join(", ", s.FallbackModels);
+        SettingsCoordinatorModel = s.CoordinatorModel ?? "";
+        SettingsErrors = "";
+        IsSettingsOpen = true;
+        await RefreshAgentsAsync();
+    }
+
+    [RelayCommand]
+    private async Task SaveSettingsAsync()
+    {
+        if (_host is null) return;
+        if (!int.TryParse(SettingsMaxConcurrent, out var maxConcurrent) || !int.TryParse(SettingsMaxRetries, out var maxRetries))
+        {
+            SettingsErrors = "Max concurrent and max retries must be whole numbers.";
+            return;
+        }
+        var settings = new NexusSettings
+        {
+            ProjectRoot = NullIfBlank(SettingsProjectRoot),
+            MaxConcurrent = maxConcurrent,
+            MaxRetries = maxRetries,
+            WorkerAdapter = SettingsWorkerAdapter,
+            WorkerModel = NullIfBlank(SettingsWorkerModel),
+            FallbackModels = SettingsFallbackModels.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            CoordinatorModel = NullIfBlank(SettingsCoordinatorModel),
+        };
+        await Guard(async () =>
+        {
+            var errors = await _host.SaveSettingsAsync(settings);
+            SettingsErrors = string.Join("\n", errors);
+            if (errors.Count > 0) return;
+            if (settings.CoordinatorModelWarning() is { } warning) Log($"[Warning] {warning}");
+            Log("Settings saved — they apply to the next run.");
+            IsSettingsOpen = false;
+        });
+    }
+
+    [RelayCommand] private void CloseSettings() => IsSettingsOpen = false;
+
+    private async Task RefreshAgentsAsync()
+    {
+        foreach (var a in InstallableAgents)
+        {
+            a.IsInstalled = await AgentCatalog.IsInstalledAsync(a.Entry);
+            a.State = a.IsInstalled ? "installed" : "not installed";
         }
     }
 
-    partial void OnTaskInputChanged(string value) => SubmitCommand.NotifyCanExecuteChanged();
-    partial void OnIsSubmittingChanged(bool value) => SubmitCommand.NotifyCanExecuteChanged();
+    // FR-40 step 1: show source + size and wait for explicit confirmation.
+    [RelayCommand]
+    private async Task InstallAgentAsync(AgentEntryViewModel agent)
+    {
+        agent.IsBusy = true;
+        agent.State = "checking package size…";
+        var size = await AgentCatalog.GetPackageSizeAsync(agent.Entry, CancellationToken.None);
+        agent.ConfirmText = $"Run `{agent.Entry.InstallCommandLine}`\nSource: {agent.Entry.Source}\n" +
+                            $"Size: {size ?? "unknown (npm registry unreachable)"}";
+        agent.State = "not installed";
+        agent.IsBusy = false;
+        agent.IsConfirming = true;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmInstallAsync(AgentEntryViewModel agent)
+    {
+        if (_host is null) return;
+        agent.IsConfirming = false;
+        agent.IsBusy = true;
+        agent.State = "installing…";
+        await _host.InstallAgentAsync(agent.Entry);
+        agent.IsBusy = false;
+        await RefreshAgentsAsync();
+    }
+
+    [RelayCommand] private void CancelInstall(AgentEntryViewModel agent) => agent.IsConfirming = false;
+
+    private static string? NullIfBlank(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    // Relay commands are async void at the top — an escaped exception would crash the app.
+    private async Task Guard(Func<Task> action)
+    {
+        try { await action(); }
+        catch (Exception ex) { Log($"[Error] {ex.Message}"); }
+    }
+
+    // ── Event plumbing ─────────────────────────────────────────────────────────
 
     private void Log(string message)
     {
@@ -109,6 +300,8 @@ public partial class MainWindowViewModel : ObservableObject
     private void OnTaskCreated(TaskItem item) =>
         Dispatcher.UIThread.Post(() =>
         {
+            // Module names can repeat across runs — replace the old card rather than duplicate it.
+            if (FindCard(item.Id) is { } old) RemoveFromAll(old);
             PendingTasks.Add(TaskCardViewModel.FromDomain(item));
             Log($"Task '{item.Id}' created → PENDING (owns: {string.Join(", ", item.OwnsFiles)})");
         });
@@ -122,19 +315,19 @@ public partial class MainWindowViewModel : ObservableObject
 
             RemoveFromAll(card);
             card.Status = newStatus;
-
-            switch (newStatus)
-            {
-                case TaskStatus.Pending: PendingTasks.Add(card); break;
-                case TaskStatus.Running: RunningTasks.Add(card); break;
-                case TaskStatus.Done: DoneTasks.Add(card); break;
-                case TaskStatus.Failed:
-                case TaskStatus.Escalated: FailedTasks.Add(card); break;
-            }
+            ColumnFor(newStatus).Add(card);
 
             Log($"Task '{taskId}' → {newStatus}");
         });
     }
+
+    private ObservableCollection<TaskCardViewModel> ColumnFor(TaskStatus status) => status switch
+    {
+        TaskStatus.Pending or TaskStatus.Orphaned => PendingTasks,
+        TaskStatus.Running => RunningTasks,
+        TaskStatus.Done or TaskStatus.Merged => DoneTasks,
+        _ => FailedTasks, // Failed, Escalated, Rejected
+    };
 
     private void OnTaskProgressUpdated(string taskId, int percent, string note)
     {
@@ -144,8 +337,6 @@ public partial class MainWindowViewModel : ObservableObject
             if (card is null) return;
             card.ProgressPercent = percent;
             card.StatusNote = note;
-            if (percent == 100)
-                Log($"Task '{taskId}' reached 100%");
         });
     }
 
@@ -171,14 +362,7 @@ public partial class MainWindowViewModel : ObservableObject
         {
             var list = tasks.ToList();
             foreach (var t in list)
-            {
-                var card = TaskCardViewModel.FromDomain(t);
-                switch (t.Status)
-                {
-                    case TaskStatus.Pending: PendingTasks.Add(card); break;
-                    case TaskStatus.Running: RunningTasks.Add(card); break;
-                }
-            }
+                ColumnFor(t.Status).Add(TaskCardViewModel.FromDomain(t));
             if (list.Count > 0)
                 Log($"Restored {list.Count} open task(s) from previous session");
         });

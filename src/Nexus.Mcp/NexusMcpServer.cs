@@ -144,24 +144,25 @@ public sealed class NexusTools(
         if (context is null)
             return JsonSerializer.Serialize(new { status = "error", reason = "unknown task_id" });
 
-        // FR-12: reject if the agent touched files outside its owns_files scope.
-        var violations = await WorktreeScopeGuard.GetOutOfScopeFilesAsync(
-            context.WorktreePath, context.BaselineHash, context.OwnsFiles, ct);
-        if (violations.Count > 0)
+        // Verification can outlast the 90s heartbeat window (mvn) — tell the watchdog.
+        bridge.BeginVerify(task_id);
+
+        AgentRunResult result;
+        try
         {
-            var scopeReason = $"scope violation — touched files outside owns_files: {string.Join(", ", violations)}";
-            bridge.Complete(task_id, new AgentRunResult(task_id, false, null, "", scopeReason));
-            return JsonSerializer.Serialize(new { status = "rejected", reason = scopeReason });
+            result = await WorkerVerifier.VerifyAsync(context, diff_path, qualityGate, ct);
         }
+        catch (Exception ex)
+        {
+            // Always resolve the bridge: otherwise the orchestrator waits forever and the
+            // watchdog's verify exemption is never lifted.
+            result = new AgentRunResult(task_id, false, null, "", $"verification error: {ex.Message}", FailureKind.NoReport);
+        }
+        bridge.Complete(task_id, result);
 
-        // FR-19/FR-20: compile + test must both be green — don't trust the agent's word.
-        var gate = await qualityGate.RunAsync(context.WorktreePath, ct);
-        bridge.Complete(task_id, new AgentRunResult(
-            task_id, gate.Passed, diff_path, gate.Log, gate.Passed ? null : gate.Log));
-
-        return gate.Passed
+        return result.Success
             ? "ok"
-            : JsonSerializer.Serialize(new { status = "rejected", reason = "quality gate failed", log = gate.Log });
+            : JsonSerializer.Serialize(new { status = "rejected", reason = result.Kind.ToString(), log = result.Error });
     }
 
     [McpServerTool(Name = "report_failed")]
@@ -176,7 +177,8 @@ public sealed class NexusTools(
         if (context is null)
             return Task.FromResult(JsonSerializer.Serialize(new { status = "error", reason = "unknown task_id" }));
 
-        bridge.Complete(task_id, new AgentRunResult(task_id, false, null, "", $"{reason}: {error_log}"));
+        bridge.Complete(task_id, new AgentRunResult(task_id, false, null, "", $"{reason}: {error_log}",
+            WorkerVerifier.IsQuota(reason, error_log) ? FailureKind.Quota : FailureKind.AgentReported));
         return Task.FromResult("ok");
     }
 }

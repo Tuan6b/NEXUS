@@ -5,6 +5,7 @@ using Nexus.Core.Git;
 using Nexus.Core.History;
 using Nexus.Core.Orchestrator;
 using Nexus.Core.Pipeline;
+using Nexus.Core.Settings;
 using Nexus.Mcp;
 using Nexus.State;
 using Nexus.State.Repositories;
@@ -26,11 +27,8 @@ public sealed class AppHost : IAsyncDisposable
     private readonly WorkerReportBridge _bridge = new();
     private NexusMcpServer? _mcpServer;
     private HeartbeatWatchdog? _watchdog;
-    // Coordinator and orchestrator are initialised in StartAsync (CLI detection is async).
-    private ICoordinator _coordinator = null!;
     private NexusOrchestrator _orchestrator = null!;
-    private string _projectRoot = null!;
-    private ShadowRepo _shadowRepo = null!;
+    private NexusSettings _settings = new();
     private readonly CancellationTokenSource _cts = new();
     private Task? _consumerTask;
     private Task? _watchdogTask;
@@ -40,6 +38,10 @@ public sealed class AppHost : IAsyncDisposable
     public event Action<string, int, string>? TaskProgressUpdated;
     public event Action<AgentInfo>? AgentRegistered;
     public event Action<IEnumerable<TaskItem>>? TasksRestored;
+    public event Action<string>? ActivityLogged;
+
+    private string SettingsPath => Path.Combine(_nexusDir, "settings.json");
+    public NexusSettings Settings => _settings;
 
     public AppHost()
     {
@@ -62,23 +64,9 @@ public sealed class AppHost : IAsyncDisposable
         _mcpServer = new NexusMcpServer();
         await _mcpServer.StartAsync(_pipeline, _contractRepo, _bridge, _cts.Token);
 
-        // Detect coordinator CLI before anything else so the check is off the
-        // constructor path (async-safe) and the result can be logged to the UI.
-        _coordinator = await ClaudeCliCoordinator.IsCliInstalledAsync()
-            ? new ClaudeCliCoordinator()
-            : new StubCoordinator();
-
-        // NEXUS_PROJECT_ROOT: the Java project NEXUS is orchestrating.
-        // Defaults to CWD so launching NEXUS from within the project root just works.
-        // Override via the env var until UC-09 (settings UI) is implemented.
-        _projectRoot = Environment.GetEnvironmentVariable("NEXUS_PROJECT_ROOT")
-            ?? Environment.CurrentDirectory;
-        _shadowRepo = new ShadowRepo(Path.Combine(_projectRoot, ".nexus"));
-
-        // UC-02: pick the first real worker CLI that's actually installed, falling back to
-        // StubAdapter so the app still runs on a machine with none of them present.
-        var adapter = await SelectAdapterAsync(_bridge, _mcpServer, _pipeline);
-        _orchestrator = new NexusOrchestrator(_coordinator, adapter, _pipeline, _shadowRepo, _projectRoot, _bridge);
+        _settings = NexusSettings.Load(SettingsPath);
+        _orchestrator = new NexusOrchestrator(new StubCoordinator(), new StubAdapter(_pipeline), _pipeline, bridge: _bridge);
+        await ApplySettingsAsync(_settings);
 
         // Crash recovery: reload open tasks from SQLite.
         var openTasks = (await _taskRepo.LoadOpenTasksAsync()).ToList();
@@ -87,62 +75,169 @@ public sealed class AppHost : IAsyncDisposable
 
         _consumerTask = _pipeline.RunConsumerLoopAsync(_cts.Token);
 
-        // FR-23: heartbeat watchdog — start after consumer loop so orphan events can be processed.
-        _watchdog = new HeartbeatWatchdog(_pipeline, () => _taskRepo.LoadOpenTasksAsync());
+        // Restored tasks have no live agent and their per-task context (instruction, contract
+        // paths) isn't persisted, so they can't be respawned — surface them as Escalated now
+        // instead of leaving them stuck in Pending/Running.
+        foreach (var t in openTasks)
+            await _orchestrator.HandleHeartbeatLostAsync(t.Id);
+
+        // FR-23: heartbeat watchdog — reports silent tasks to the orchestrator (UC-06).
+        _watchdog = new HeartbeatWatchdog(() => _taskRepo.LoadOpenTasksAsync(), _orchestrator.HandleHeartbeatLostAsync);
         _watchdogTask = _watchdog.RunAsync(_cts.Token);
     }
 
     public Task SubmitTaskAsync(string instruction) =>
         _orchestrator.SubmitAsync(instruction, _cts.Token);
 
-    // UC-07 Approve: copy the worktree's owned files into the real project repo (FR-28) after
-    // running the dev-edit guard (FR-29/UC-08). Minimal pass — no diff-review UI yet, just the
-    // backend action a future review panel will call.
-    public async Task ApproveTaskAsync(string taskId)
+    // ── UC-09 Configure settings ───────────────────────────────────────────────
+
+    // Returns validation errors; empty = saved and applied to the next run.
+    public async Task<IReadOnlyList<string>> SaveSettingsAsync(NexusSettings settings)
+    {
+        var errors = settings.Validate().ToList();
+        if (errors.Count == 0 && settings.WorkerAdapter is not ("auto" or "stub")
+            && await SelectAdapterAsync(settings.WorkerAdapter) is null)
+            errors.Add($"Worker adapter '{settings.WorkerAdapter}' is not installed — install it under Agents first.");
+        if (errors.Count > 0) return errors;
+
+        await settings.SaveAsync(SettingsPath);
+        _settings = settings;
+        await ApplySettingsAsync(settings);
+        return errors;
+    }
+
+    private async Task ApplySettingsAsync(NexusSettings s)
+    {
+        ICoordinator coordinator = await ClaudeCliCoordinator.IsCliInstalledAsync()
+            ? new ClaudeCliCoordinator(s.CoordinatorModel)
+            : new StubCoordinator();
+        var adapter = await SelectAdapterAsync(s.WorkerAdapter) ?? await SelectAdapterAsync("auto") ?? new StubAdapter(_pipeline);
+        var projectRoot = s.ResolveProjectRoot();
+        var shadow = new ShadowRepo(Path.Combine(projectRoot, ".nexus"));
+
+        _orchestrator.Reconfigure(coordinator, adapter, shadow, projectRoot, s);
+        Log($"Config: coordinator={(coordinator is StubCoordinator ? "stub (claude CLI not found)" : "claude-cli")}, " +
+            $"worker={adapter.Type}, max concurrent={s.MaxConcurrent}, max retries={s.MaxRetries}, project={projectRoot}");
+    }
+
+    // "auto": first installed of OpenCode → Claude Code → stub. A named adapter returns null
+    // when its CLI isn't installed. Model comes per attempt from settings (AgentTask.Model).
+    private async Task<IAgentAdapter?> SelectAdapterAsync(string choice)
+    {
+        var openCode = new OpenCodeAdapter(_bridge, _mcpServer!.Port);
+        var claude = new ClaudeCliWorkerAdapter(_bridge, _mcpServer.McpConfigJson);
+        return choice switch
+        {
+            "opencode" => await openCode.DetectInstalledAsync() ? openCode : null,
+            "claude" => await claude.DetectInstalledAsync() ? claude : null,
+            "stub" => new StubAdapter(_pipeline),
+            _ => await openCode.DetectInstalledAsync() ? openCode
+               : await claude.DetectInstalledAsync() ? claude
+               : new StubAdapter(_pipeline),
+        };
+    }
+
+    // ── UC-10 Add & install agent ──────────────────────────────────────────────
+
+    // Called only after the developer confirmed source + size in the UI (FR-40).
+    public async Task<bool> InstallAgentAsync(AgentCatalogEntry entry)
+    {
+        Log($"Installing {entry.DisplayName}: {entry.InstallCommandLine} …");
+        try
+        {
+            var (exit, output) = await AgentCatalog.InstallAsync(entry, _cts.Token);
+            if (exit != 0 || !await AgentCatalog.IsInstalledAsync(entry))
+            {
+                // UC-10 E1: report and point to the manual route.
+                Log($"[Error] Install of {entry.DisplayName} failed (exit {exit}). Install manually in a terminal: " +
+                    $"{entry.InstallCommandLine}\n{Tail(output, 600)}");
+                return false;
+            }
+            Log($"{entry.DisplayName} installed.");
+            await ApplySettingsAsync(_settings); // "auto" may now pick it up
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log($"[Error] Install of {entry.DisplayName} failed: {ex.Message}. Install manually: {entry.InstallCommandLine}");
+            return false;
+        }
+    }
+
+    // ── UC-07 Review & approve / UC-08 dev-edit conflict ──────────────────────
+
+    private TaskRunInfo RequireInfo(string taskId) =>
+        _orchestrator.GetTaskInfo(taskId)
+        ?? throw new InvalidOperationException($"Task '{taskId}' is not known to this session (NEXUS restarted?).");
+
+    private async Task RequireStatusAsync(string taskId, TaskStatus expected)
     {
         var task = await _taskRepo.GetByIdAsync(taskId)
             ?? throw new InvalidOperationException($"No such task: {taskId}");
-        if (task.Status != TaskStatus.Done)
-            throw new InvalidOperationException($"Task '{taskId}' is not Done (status: {task.Status}) — nothing to approve.");
-
-        var runMeta = task.RunId.Length > 0 ? await _runMetaRepo.GetByIdAsync(task.RunId) : null;
-        var worktreePath = _shadowRepo.GetWorktreePath(taskId);
-
-        await WorktreeMerger.MergeAsync(
-            _projectRoot, worktreePath, task.OwnsFiles, runMeta?.BaseCommitHash,
-            $"nexus: merge {taskId}", _cts.Token);
+        if (task.Status != expected)
+            throw new InvalidOperationException($"Task '{taskId}' is {task.Status}, expected {expected}.");
     }
 
-    // UC-07 Reject: discard the worktree, do not merge. Reuses the existing Failed status
-    // rather than adding a new enum value for this minimal pass.
+    // UC-07 steps 1-2: summary (changed files) + unified diff of the agent's work.
+    public async Task<string> GetTaskDiffAsync(string taskId)
+    {
+        var info = RequireInfo(taskId);
+        if (info.BaselineHash is null) return "(no worktree for this task)";
+        var files = await WorktreeScopeGuard.GetChangedFilesAsync(info.WorktreePath, info.BaselineHash, _cts.Token);
+        var diff = await WorktreeScopeGuard.GetDiffAsync(info.WorktreePath, info.BaselineHash, null, _cts.Token);
+        return $"{files.Count} file(s) changed:\n  {string.Join("\n  ", files)}\n\n{diff}";
+    }
+
+    // UC-08 [Xem diff cả 2]
+    public async Task<string> GetConflictDiffAsync(string taskId, IReadOnlyList<string> files)
+    {
+        var info = RequireInfo(taskId);
+        var dev = info.ProjectRoot is not null && info.BaseCommitHash is not null
+            ? await WorktreeMerger.GetDevDiffAsync(info.ProjectRoot, info.BaseCommitHash, files, _cts.Token)
+            : "(unavailable)";
+        var agent = info.BaselineHash is not null
+            ? await WorktreeScopeGuard.GetDiffAsync(info.WorktreePath, info.BaselineHash, files, _cts.Token)
+            : "(unavailable)";
+        return $"===== YOUR changes since the run started =====\n{dev}\n\n===== AGENT's changes =====\n{agent}";
+    }
+
+    // UC-07 Approve → FR-29 guard → FR-28 copy + 1 commit. Throws DevEditConflictException
+    // under MergeResolution.Guard so the UI can offer the UC-08 choices.
+    public async Task<MergeOutcome> ApproveTaskAsync(string taskId, MergeResolution resolution = MergeResolution.Guard)
+    {
+        await RequireStatusAsync(taskId, TaskStatus.Done);
+        var info = RequireInfo(taskId);
+        if (info.ProjectRoot is null) throw new InvalidOperationException("No project root configured.");
+
+        var outcome = await WorktreeMerger.MergeAsync(
+            info.ProjectRoot, info.WorktreePath, info.OwnsFiles, info.BaseCommitHash,
+            $"nexus: merge {taskId}", _cts.Token, info.ContractFiles, resolution);
+
+        await _pipeline.PublishCriticalAsync(new TaskStatusChangedEvent(taskId, TaskStatus.Merged), _cts.Token);
+        if (info.Shadow is not null) await info.Shadow.RemoveWorktreeAsync(taskId, _cts.Token);
+        return outcome;
+    }
+
+    // UC-07 Alt 3b: discard the worktree, do not merge.
     public async Task RejectTaskAsync(string taskId)
     {
-        var task = await _taskRepo.GetByIdAsync(taskId)
-            ?? throw new InvalidOperationException($"No such task: {taskId}");
-        if (task.Status != TaskStatus.Done)
-            throw new InvalidOperationException($"Task '{taskId}' is not Done (status: {task.Status}) — nothing to reject.");
-
-        await _pipeline.PublishCriticalAsync(new TaskStatusChangedEvent(taskId, TaskStatus.Failed), _cts.Token);
-
-        try { Directory.Delete(_shadowRepo.GetWorktreePath(taskId), recursive: true); }
-        catch { /* best-effort discard — a locked/missing worktree isn't fatal here */ }
+        await RequireStatusAsync(taskId, TaskStatus.Done);
+        var info = RequireInfo(taskId);
+        await _pipeline.PublishCriticalAsync(new TaskStatusChangedEvent(taskId, TaskStatus.Rejected), _cts.Token);
+        if (info.Shadow is not null) await info.Shadow.RemoveWorktreeAsync(taskId, _cts.Token);
     }
 
-    // Try OpenCode → Claude Code (worker role) → StubAdapter. AgyAdapter (Google Antigravity
-    // CLI) is a deliberate follow-up — see plan scope note.
-    private static async Task<IAgentAdapter> SelectAdapterAsync(
-        WorkerReportBridge bridge, NexusMcpServer mcpServer, IEventSink sink)
+    // UC-07 Alt 3a: respawn the agent with the developer's feedback.
+    public async Task RequestFixAsync(string taskId, string feedback)
     {
-        var openCode = new OpenCodeAdapter(bridge, mcpServer.Port);
-        if (await openCode.DetectInstalledAsync())
-            return openCode;
-
-        var claudeWorker = new ClaudeCliWorkerAdapter(bridge, mcpServer.McpConfigJson);
-        if (await claudeWorker.DetectInstalledAsync())
-            return claudeWorker;
-
-        return new StubAdapter(sink);
+        await RequireStatusAsync(taskId, TaskStatus.Done);
+        await _orchestrator.RequestFixAsync(taskId, feedback, _cts.Token);
     }
+
+    private void Log(string message) => ActivityLogged?.Invoke(message);
+
+    private static string Tail(string text, int max) =>
+        text.Length <= max ? text.Trim() : "…" + text[^max..].Trim();
 
     private async Task HandleEventAsync(StateEvent evt)
     {
@@ -160,6 +255,23 @@ public sealed class AppHost : IAsyncDisposable
                 {
                     await _taskRepo.UpsertAsync(existing with { Status = e.NewStatus });
                     TaskStatusChanged?.Invoke(e.TaskId, e.NewStatus);
+                    // Starting the liveness clock at spawn — otherwise a task that started just
+                    // before a scan has no heartbeat yet and would be falsely orphaned.
+                    if (e.NewStatus == TaskStatus.Running) _watchdog?.RecordHeartbeat(e.TaskId);
+                    // UC-07 step 6: the dev's decision goes into the run's JSON history.
+                    if (e.NewStatus is TaskStatus.Merged or TaskStatus.Rejected)
+                        await ExportRunHistoryAsync(existing.RunId);
+                }
+                break;
+
+            case TaskRetryingEvent e:
+                var retrying = await _taskRepo.GetByIdAsync(e.TaskId);
+                if (retrying is not null)
+                {
+                    await _taskRepo.UpsertAsync(retrying with { Status = TaskStatus.Pending, RetryCount = e.RetryCount, ProgressPercent = 0 });
+                    TaskStatusChanged?.Invoke(e.TaskId, TaskStatus.Pending);
+                    TaskProgressUpdated?.Invoke(e.TaskId, 0, $"retry {e.RetryCount}");
+                    Log($"Task '{e.TaskId}' → respawn #{e.RetryCount} ({e.Reason})");
                 }
                 break;
 
@@ -170,6 +282,7 @@ public sealed class AppHost : IAsyncDisposable
                     await _taskRepo.UpsertAsync(task with { ProgressPercent = e.Percent });
                     TaskProgressUpdated?.Invoke(e.TaskId, e.Percent, e.Note);
                 }
+                _watchdog?.RecordHeartbeat(e.TaskId); // progress proves liveness too
                 break;
 
             case AgentRegisteredEvent e:
@@ -189,20 +302,17 @@ public sealed class AppHost : IAsyncDisposable
 
             case RunCompletedEvent e:
                 await _runMetaRepo.SetCompletedAsync(e.RunId, e.CompletedAt);
-                var runMeta = await _runMetaRepo.GetByIdAsync(e.RunId);
-                if (runMeta is not null)
-                {
-                    var statuses = e.DoneModules.ToDictionary(m => m, _ => "Done");
-                    foreach (var m in e.FailedModules) statuses[m] = "Failed";
-                    var record = new RunHistoryRecord(
-                        e.RunId, runMeta.Instruction, runMeta.Modules,
-                        runMeta.StartedAt, e.CompletedAt, runMeta.BaseCommitHash, statuses);
-                    await RunHistoryExporter.WriteAsync(_nexusDir, record, CancellationToken.None);
-                }
+                await ExportRunHistoryAsync(e.RunId);
                 break;
 
-            case TaskCompletedEvent:
-                // Status is updated via TaskStatusChangedEvent emitted alongside
+            case TaskCompletedEvent e:
+                // Status itself arrives via TaskStatusChangedEvent / TaskRetryingEvent.
+                if (!e.Success)
+                    Log($"Task '{e.TaskId}' attempt failed: {Tail(e.Error ?? "unknown error", 400)}");
+                break;
+
+            case ActivityEvent e:
+                Log(e.Message);
                 break;
 
             case HeartbeatEvent e:
@@ -210,6 +320,22 @@ public sealed class AppHost : IAsyncDisposable
                 _watchdog?.RecordHeartbeat(e.TaskId);
                 break;
         }
+    }
+
+    // FR-46: one JSON file per run, rewritten as task statuses settle (approve/reject).
+    private async Task ExportRunHistoryAsync(string runId)
+    {
+        if (runId.Length == 0) return;
+        var runMeta = await _runMetaRepo.GetByIdAsync(runId);
+        if (runMeta?.CompletedAt is null) return;
+
+        var statuses = (await _taskRepo.LoadAllAsync())
+            .Where(t => t.RunId == runId)
+            .ToDictionary(t => t.Id, t => t.Status.ToString());
+        var record = new RunHistoryRecord(
+            runId, runMeta.Instruction, runMeta.Modules,
+            runMeta.StartedAt, runMeta.CompletedAt.Value, runMeta.BaseCommitHash, statuses);
+        await RunHistoryExporter.WriteAsync(_nexusDir, record, CancellationToken.None);
     }
 
     public async ValueTask DisposeAsync()
@@ -221,8 +347,12 @@ public sealed class AppHost : IAsyncDisposable
             try { await _consumerTask; }
             catch (OperationCanceledException) { }
         }
+        if (_watchdogTask is not null)
+        {
+            try { await _watchdogTask; }
+            catch (OperationCanceledException) { }
+        }
         await _pipeline.DisposeAsync();
-        if (_coordinator is IDisposable d) d.Dispose();
         if (_mcpServer is not null) await _mcpServer.DisposeAsync();
         _db.Dispose();
         _cts.Dispose();

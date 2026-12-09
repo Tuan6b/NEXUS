@@ -7,7 +7,7 @@ namespace Nexus.Core.Git;
 // The bare repo never receives remote pushes — it is local-only by design (§6.1).
 public sealed class ShadowRepo
 {
-    private const string RootBranch = "nexus-root";
+    public const string RootBranch = "nexus-root";
 
     private readonly string _nexusDir;
     private string ShadowGitDir => Path.Combine(_nexusDir, "shadow.git");
@@ -20,7 +20,10 @@ public sealed class ShadowRepo
     public async Task EnsureInitializedAsync(CancellationToken ct = default)
     {
         if (File.Exists(Path.Combine(ShadowGitDir, "HEAD")))
+        {
+            await WriteExcludeAsync(ct);
             return;
+        }
 
         Directory.CreateDirectory(ShadowGitDir);
         await GitAsync(ShadowGitDir, ct, "init", "--bare");
@@ -33,6 +36,28 @@ public sealed class ShadowRepo
 
         await GitAsync(ShadowGitDir, ct, "update-ref", $"refs/heads/{RootBranch}", sha);
         await GitAsync(ShadowGitDir, ct, "symbolic-ref", "HEAD", $"refs/heads/{RootBranch}");
+        await WriteExcludeAsync(ct);
+    }
+
+    // Files NEXUS or the tooling create in every worktree that are not agent work: Maven
+    // build output from the quality gate and the per-worktree opencode MCP config. Without
+    // this they'd show as untracked and trip the FR-12 scope guard. info/exclude lives in the
+    // common (bare) dir, so it applies to all worktrees.
+    private Task WriteExcludeAsync(CancellationToken ct)
+    {
+        var infoDir = Path.Combine(ShadowGitDir, "info");
+        Directory.CreateDirectory(infoDir);
+        return File.WriteAllTextAsync(Path.Combine(infoDir, "exclude"), "/target/\n/opencode.json\n", ct);
+    }
+
+    // UC-07 Reject / post-merge cleanup: drop the worktree and its branch so the same
+    // module name can be used again by a later run (worktree add -b fails if the branch exists).
+    public async Task RemoveWorktreeAsync(string module, CancellationToken ct = default)
+    {
+        try { await GitAsync(ShadowGitDir, ct, "worktree", "remove", "--force", GetWorktreePath(module)); }
+        catch (InvalidOperationException) { /* already gone */ }
+        try { await GitAsync(ShadowGitDir, ct, "worktree", "prune"); } catch (InvalidOperationException) { }
+        try { await GitAsync(ShadowGitDir, ct, "branch", "-D", module); } catch (InvalidOperationException) { }
     }
 
     // Creates .nexus/worktrees/{module} on a fresh branch forked from the root commit.
@@ -45,6 +70,34 @@ public sealed class ShadowRepo
 
         Directory.CreateDirectory(WorktreesRoot);
         await GitAsync(ShadowGitDir, ct, "worktree", "add", worktreePath, "-b", module, RootBranch);
+    }
+
+    // Imports the project's committed HEAD into the shadow repo and returns the ref to fork
+    // worktrees from, so agents and the quality gate see the real codebase (pom.xml, existing
+    // sources) — an empty worktree can never compile. Falls back to the empty root when the
+    // project isn't a git repo or has no commits yet. Uncommitted project edits are not
+    // included: the run's base is HEAD, same as the FR-29 base_hash.
+    public async Task<string> ImportProjectHeadAsync(string projectRoot, CancellationToken ct = default)
+    {
+        try
+        {
+            await GitAsync(ShadowGitDir, ct, "fetch", "--no-tags", "--quiet",
+                Path.GetFullPath(projectRoot), "+HEAD:refs/heads/nexus-project");
+            return "nexus-project";
+        }
+        catch (InvalidOperationException)
+        {
+            return RootBranch;
+        }
+    }
+
+    // A new run gets a fresh worktree for each module, forked from baseRef. Any worktree left
+    // by an earlier run of the same module name is discarded.
+    public async Task ResetWorktreeAsync(string module, string baseRef, CancellationToken ct = default)
+    {
+        await RemoveWorktreeAsync(module, ct);
+        Directory.CreateDirectory(WorktreesRoot);
+        await GitAsync(ShadowGitDir, ct, "worktree", "add", GetWorktreePath(module), "-b", module, baseRef);
     }
 
     // Absolute path to the worktree directory for the given module.

@@ -11,6 +11,19 @@
         MinWidth="900" MinHeight="600"
         Background="#181825">
 
+    <Window.Styles>
+        <Style Selector="Button.small">
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="#1E1E2E"/>
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="Foreground" Value="#BAC2DE"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Margin" Value="0,8,0,2"/>
+        </Style>
+    </Window.Styles>
+
     <DockPanel>
 
         <!-- Region 1: Task Input bar -->
@@ -19,6 +32,10 @@
             <DockPanel>
                 <TextBlock DockPanel.Dock="Left" Text="NEXUS" FontSize="18" FontWeight="Bold"
                            Foreground="#CBA6F7" VerticalAlignment="Center" Margin="0,0,16,0"/>
+                <Button DockPanel.Dock="Right" Content="Settings"
+                        Command="{Binding OpenSettingsCommand}"
+                        Padding="12,6" Margin="8,0,0,0"
+                        Background="#45475A" Foreground="#CDD6F4"/>
                 <Button DockPanel.Dock="Right" Content="Submit"
                         Command="{Binding SubmitCommand}"
                         Padding="16,6" Margin="8,0,0,0"
@@ -39,9 +56,9 @@
                     <ItemsControl ItemsSource="{Binding ActivityLog}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="x:String">
-                                <TextBlock Text="{Binding}" Foreground="#BAC2DE"
-                                           FontSize="11" FontFamily="Cascadia Code,Consolas,Monospace"
-                                           Margin="0,1"/>
+                                <SelectableTextBlock Text="{Binding}" Foreground="#BAC2DE"
+                                                     FontSize="11" FontFamily="Cascadia Code,Consolas,Monospace"
+                                                     TextWrapping="Wrap" Margin="0,1"/>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -77,105 +94,245 @@
             </StackPanel>
         </Border>
 
-        <!-- Region 2: Task board (kanban) -->
-        <Grid ColumnDefinitions="*,*,*,*" Margin="8,8,8,8">
+        <Panel>
+            <!-- Region 2: Task board (kanban) -->
+            <Grid ColumnDefinitions="*,*,*,*" Margin="8,8,8,8">
 
-            <!-- Pending -->
-            <StackPanel Grid.Column="0" Margin="4">
-                <Border Background="#45475A" CornerRadius="6,6,0,0" Padding="8,5">
-                    <TextBlock Text="PENDING" FontWeight="Bold" Foreground="#F38BA8" FontSize="11"/>
-                </Border>
-                <ItemsControl ItemsSource="{Binding PendingTasks}" Background="#1E1E2E">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:TaskCardViewModel">
-                            <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
-                                               Foreground="#CDD6F4" FontSize="13"/>
-                                    <TextBlock Text="Waiting..." Foreground="#6C7086" FontSize="11"/>
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
-
-            <!-- Running -->
-            <StackPanel Grid.Column="1" Margin="4">
-                <Border Background="#45475A" CornerRadius="6,6,0,0" Padding="8,5">
-                    <TextBlock Text="RUNNING" FontWeight="Bold" Foreground="#FAB387" FontSize="11"/>
-                </Border>
-                <ItemsControl ItemsSource="{Binding RunningTasks}" Background="#1E1E2E">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:TaskCardViewModel">
-                            <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
-                                               Foreground="#CDD6F4" FontSize="13"/>
-                                    <ProgressBar Value="{Binding ProgressPercent}" Maximum="100"
-                                                 Height="6" Margin="0,4,0,2" Foreground="#FAB387"/>
-                                    <TextBlock Text="{Binding StatusNote}" Foreground="#6C7086"
-                                               FontSize="10"/>
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
-
-            <!-- Done -->
-            <StackPanel Grid.Column="2" Margin="4">
-                <Border Background="#45475A" CornerRadius="6,6,0,0" Padding="8,5">
-                    <TextBlock Text="DONE" FontWeight="Bold" Foreground="#A6E3A1" FontSize="11"/>
-                </Border>
-                <ItemsControl ItemsSource="{Binding DoneTasks}" Background="#1E1E2E">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:TaskCardViewModel">
-                            <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
-                                               Foreground="#CDD6F4" FontSize="13"/>
-                                    <TextBlock Text="Done" Foreground="#A6E3A1" FontSize="11"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Spacing="4">
-                                        <Button Content="Approve"
-                                                Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).ApproveCommand}"
-                                                CommandParameter="{Binding TaskId}"
-                                                Padding="8,3" FontSize="11"
-                                                Background="#A6E3A1" Foreground="#1E1E2E"/>
-                                        <Button Content="Reject"
-                                                Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).RejectCommand}"
-                                                CommandParameter="{Binding TaskId}"
-                                                Padding="8,3" FontSize="11"
-                                                Background="#F38BA8" Foreground="#1E1E2E"/>
+                <!-- Pending (incl. Orphaned awaiting respawn) -->
+                <StackPanel Grid.Column="0" Margin="4">
+                    <Border Background="#45475A" CornerRadius="6,6,0,0" Padding="8,5">
+                        <TextBlock Text="PENDING" FontWeight="Bold" Foreground="#F38BA8" FontSize="11"/>
+                    </Border>
+                    <ItemsControl ItemsSource="{Binding PendingTasks}" Background="#1E1E2E">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TaskCardViewModel">
+                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
+                                                   Foreground="#CDD6F4" FontSize="13"/>
+                                        <TextBlock Text="{Binding StatusLabel}" Foreground="#6C7086" FontSize="11"/>
+                                        <TextBlock Text="{Binding StatusNote}" Foreground="#FAB387" FontSize="10"/>
                                     </StackPanel>
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
 
-            <!-- Failed -->
-            <StackPanel Grid.Column="3" Margin="4">
-                <Border Background="#45475A" CornerRadius="6,6,0,0" Padding="8,5">
-                    <TextBlock Text="FAILED" FontWeight="Bold" Foreground="#F38BA8" FontSize="11"/>
+                <!-- Running -->
+                <StackPanel Grid.Column="1" Margin="4">
+                    <Border Background="#45475A" CornerRadius="6,6,0,0" Padding="8,5">
+                        <TextBlock Text="RUNNING" FontWeight="Bold" Foreground="#FAB387" FontSize="11"/>
+                    </Border>
+                    <ItemsControl ItemsSource="{Binding RunningTasks}" Background="#1E1E2E">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TaskCardViewModel">
+                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
+                                                   Foreground="#CDD6F4" FontSize="13"/>
+                                        <ProgressBar Value="{Binding ProgressPercent}" Maximum="100"
+                                                     Height="6" Margin="0,4,0,2" Foreground="#FAB387"/>
+                                        <TextBlock Text="{Binding StatusNote}" Foreground="#6C7086"
+                                                   FontSize="10"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <!-- Done (verified; Merged after approval) -->
+                <StackPanel Grid.Column="2" Margin="4">
+                    <Border Background="#45475A" CornerRadius="6,6,0,0" Padding="8,5">
+                        <TextBlock Text="DONE" FontWeight="Bold" Foreground="#A6E3A1" FontSize="11"/>
+                    </Border>
+                    <ItemsControl ItemsSource="{Binding DoneTasks}" Background="#1E1E2E">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TaskCardViewModel">
+                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
+                                                   Foreground="#CDD6F4" FontSize="13"/>
+                                        <TextBlock Text="{Binding StatusLabel}" Foreground="#A6E3A1" FontSize="11"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Spacing="4"
+                                                    IsVisible="{Binding CanReview}">
+                                            <Button Classes="small" Content="Review" Background="#89B4FA"
+                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ReviewCommand}"
+                                                    CommandParameter="{Binding TaskId}"/>
+                                            <Button Classes="small" Content="Approve" Background="#A6E3A1"
+                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ApproveCommand}"
+                                                    CommandParameter="{Binding TaskId}"/>
+                                            <Button Classes="small" Content="Reject" Background="#F38BA8"
+                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RejectCommand}"
+                                                    CommandParameter="{Binding TaskId}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <!-- Failed / Escalated / Rejected -->
+                <StackPanel Grid.Column="3" Margin="4">
+                    <Border Background="#45475A" CornerRadius="6,6,0,0" Padding="8,5">
+                        <TextBlock Text="FAILED / ESCALATED" FontWeight="Bold" Foreground="#F38BA8" FontSize="11"/>
+                    </Border>
+                    <ItemsControl ItemsSource="{Binding FailedTasks}" Background="#1E1E2E">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TaskCardViewModel">
+                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
+                                                   Foreground="#CDD6F4" FontSize="13"/>
+                                        <TextBlock Text="{Binding StatusLabel}" Foreground="#F38BA8" FontSize="11"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Grid>
+
+            <!-- UC-07 review panel / UC-08 dev-edit conflict -->
+            <Border IsVisible="{Binding IsReviewOpen}" Background="#E6181825">
+                <Border Margin="24" Padding="12" Background="#1E1E2E" CornerRadius="8"
+                        BorderThickness="1" BorderBrush="#45475A">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right" Classes="small" Content="Close"
+                                    Background="#45475A" Foreground="#CDD6F4"
+                                    Command="{Binding CloseReviewCommand}"/>
+                            <TextBlock FontSize="15" FontWeight="SemiBold" Foreground="#CDD6F4"
+                                       Text="{Binding ReviewTaskId, StringFormat='Review: {0}'}"/>
+                        </DockPanel>
+
+                        <!-- UC-08 choices -->
+                        <StackPanel DockPanel.Dock="Top" IsVisible="{Binding HasConflict}" Margin="0,0,0,8">
+                            <TextBlock Text="{Binding ConflictSummary}" Foreground="#F9E2AF" FontSize="12"/>
+                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,6,0,0">
+                                <Button Classes="small" Content="Keep mine" Background="#F9E2AF"
+                                        Command="{Binding KeepMineCommand}"/>
+                                <Button Classes="small" Content="Take agent's" Background="#FAB387"
+                                        Command="{Binding TakeAgentCommand}"/>
+                                <Button Classes="small" Content="View both diffs" Background="#89B4FA"
+                                        Command="{Binding ViewBothDiffsCommand}"/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- UC-07 actions -->
+                        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsVisible="{Binding !HasConflict}">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0">
+                                <Button Classes="small" Content="Request fix" Background="#F9E2AF"
+                                        Command="{Binding RequestFixCommand}"/>
+                                <Button Classes="small" Content="Approve" Background="#A6E3A1"
+                                        Command="{Binding ApproveCommand}" CommandParameter="{x:Null}"/>
+                                <Button Classes="small" Content="Reject" Background="#F38BA8"
+                                        Command="{Binding RejectCommand}" CommandParameter="{x:Null}"/>
+                            </StackPanel>
+                            <TextBox Text="{Binding FeedbackText}" Background="#313244" Foreground="#CDD6F4"
+                                     PlaceholderText="Feedback for the agent (used by Request fix)..."/>
+                        </DockPanel>
+
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                                      Background="#11111B">
+                            <SelectableTextBlock Text="{Binding ReviewText}" Foreground="#CDD6F4" Margin="8"
+                                                 FontSize="12" FontFamily="Cascadia Code,Consolas,Monospace"/>
+                        </ScrollViewer>
+                    </DockPanel>
                 </Border>
-                <ItemsControl ItemsSource="{Binding FailedTasks}" Background="#1E1E2E">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:TaskCardViewModel">
-                            <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
-                                               Foreground="#CDD6F4" FontSize="13"/>
-                                    <TextBlock Text="Failed" Foreground="#F38BA8" FontSize="11"/>
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
+            </Border>
 
-        </Grid>
+            <!-- UC-09 settings + UC-10 agents -->
+            <Border IsVisible="{Binding IsSettingsOpen}" Background="#E6181825">
+                <Border Margin="24" Padding="16" Background="#1E1E2E" CornerRadius="8" MaxWidth="720"
+                        BorderThickness="1" BorderBrush="#45475A">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="6"
+                                    HorizontalAlignment="Right" Margin="0,12,0,0">
+                            <Button Classes="small" Content="Cancel" Background="#45475A" Foreground="#CDD6F4"
+                                    Command="{Binding CloseSettingsCommand}"/>
+                            <Button Classes="small" Content="Save" Background="#CBA6F7"
+                                    Command="{Binding SaveSettingsCommand}"/>
+                        </StackPanel>
+                        <ScrollViewer>
+                            <StackPanel>
+                                <TextBlock Text="Settings" FontSize="15" FontWeight="SemiBold" Foreground="#CDD6F4"/>
+                                <TextBlock Text="{Binding SettingsErrors}" Foreground="#F38BA8" FontSize="12"
+                                           TextWrapping="Wrap" IsVisible="{Binding SettingsErrors, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+
+                                <TextBlock Classes="label" Text="Project root (blank = NEXUS_PROJECT_ROOT or current folder)"/>
+                                <TextBox Text="{Binding SettingsProjectRoot}" Background="#313244" Foreground="#CDD6F4"/>
+
+                                <Grid ColumnDefinitions="*,12,*">
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Classes="label" Text="Max concurrent agents (1-20)"/>
+                                        <TextBox Text="{Binding SettingsMaxConcurrent}" Background="#313244" Foreground="#CDD6F4"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Classes="label" Text="Max retries before ESCALATED (0-10)"/>
+                                        <TextBox Text="{Binding SettingsMaxRetries}" Background="#313244" Foreground="#CDD6F4"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Classes="label" Text="Coordinator model (Claude Code; blank = CLI default)"/>
+                                <TextBox Text="{Binding SettingsCoordinatorModel}" Background="#313244" Foreground="#CDD6F4"/>
+
+                                <TextBlock Classes="label" Text="Worker agent"/>
+                                <ComboBox ItemsSource="{Binding WorkerAdapterChoices}"
+                                          SelectedItem="{Binding SettingsWorkerAdapter}" MinWidth="200"/>
+
+                                <Grid ColumnDefinitions="*,12,*">
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Classes="label" Text="Worker model (blank = CLI default)"/>
+                                        <TextBox Text="{Binding SettingsWorkerModel}" Background="#313244" Foreground="#CDD6F4"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Classes="label" Text="Fallback models on quota (comma-separated)"/>
+                                        <TextBox Text="{Binding SettingsFallbackModels}" Background="#313244" Foreground="#CDD6F4"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="Agents" FontSize="15" FontWeight="SemiBold" Foreground="#CDD6F4" Margin="0,16,0,4"/>
+                                <ItemsControl ItemsSource="{Binding InstallableAgents}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:AgentEntryViewModel">
+                                            <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <Button DockPanel.Dock="Right" Classes="small" Content="Install…"
+                                                                Background="#89B4FA" IsVisible="{Binding CanInstall}"
+                                                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).InstallAgentCommand}"
+                                                                CommandParameter="{Binding}"/>
+                                                        <TextBlock Text="{Binding DisplayName}" Foreground="#CDD6F4"
+                                                                   FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="{Binding State}" Foreground="#6C7086"
+                                                                   Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                                    </DockPanel>
+                                                    <StackPanel IsVisible="{Binding IsConfirming}" Margin="0,6,0,0">
+                                                        <TextBlock Text="{Binding ConfirmText}" Foreground="#F9E2AF"
+                                                                   FontSize="11" TextWrapping="Wrap"/>
+                                                        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,6,0,0">
+                                                            <Button Classes="small" Content="Confirm install" Background="#A6E3A1"
+                                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ConfirmInstallCommand}"
+                                                                    CommandParameter="{Binding}"/>
+                                                            <Button Classes="small" Content="Cancel" Background="#45475A" Foreground="#CDD6F4"
+                                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CancelInstallCommand}"
+                                                                    CommandParameter="{Binding}"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Border>
+            </Border>
+        </Panel>
     </DockPanel>
 
 </Window>

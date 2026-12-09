@@ -22,6 +22,41 @@ public sealed class ShadowRepoTests : IAsyncDisposable
         Assert.True(File.Exists(Path.Combine(_tempDir, "shadow.git", "HEAD")));
     }
 
+    // Maven output and opencode.json must not count as agent-touched files (FR-12), else every
+    // retry after a quality-gate run — and every opencode run — would be a scope violation.
+    [Fact]
+    public async Task BuildOutputAndAdapterConfig_AreNotReportedAsChanged()
+    {
+        var sut = new ShadowRepo(_tempDir);
+        await sut.EnsureInitializedAsync();
+        await sut.EnsureWorktreeAsync("auth");
+        var wt = sut.GetWorktreePath("auth");
+        var baseline = await WorktreeScopeGuard.CommitBaselineAsync(wt, "baseline", CancellationToken.None);
+
+        Directory.CreateDirectory(Path.Combine(wt, "target", "classes"));
+        await File.WriteAllTextAsync(Path.Combine(wt, "target", "classes", "A.class"), "x");
+        await File.WriteAllTextAsync(Path.Combine(wt, "opencode.json"), "{}");
+        Directory.CreateDirectory(Path.Combine(wt, "src", "auth"));
+        await File.WriteAllTextAsync(Path.Combine(wt, "src", "auth", "A.java"), "class A {}");
+
+        var changed = await WorktreeScopeGuard.GetChangedFilesAsync(wt, baseline, CancellationToken.None);
+        Assert.Equal(["src/auth/A.java"], changed);
+    }
+
+    [Fact]
+    public async Task RemoveWorktreeAsync_AllowsSameModuleAgain()
+    {
+        var sut = new ShadowRepo(_tempDir);
+        await sut.EnsureInitializedAsync();
+        await sut.EnsureWorktreeAsync("auth");
+
+        await sut.RemoveWorktreeAsync("auth");
+        Assert.False(Directory.Exists(sut.GetWorktreePath("auth")));
+
+        await sut.EnsureWorktreeAsync("auth"); // would fail if the branch were left behind
+        Assert.True(Directory.Exists(sut.GetWorktreePath("auth")));
+    }
+
     [Fact]
     public async Task EnsureInitializedAsync_IsIdempotent()
     {

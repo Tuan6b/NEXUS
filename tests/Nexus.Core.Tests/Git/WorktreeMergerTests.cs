@@ -155,6 +155,76 @@ public sealed class WorktreeMergerTests : IAsyncDisposable
         Assert.True(File.Exists(expectedPath));
     }
 
+    // ── UC-08 ──
+
+    // Sets up: project at base with dev's UNCOMMITTED edit to src/auth/A.java, worktree with
+    // the agent's A.java + B.java and a contract test outside owns_files.
+    private async Task<string> SetupConflictAsync()
+    {
+        await InitRepoWithCommit(_projectRoot);
+        var baseHash = await GetHeadHash(_projectRoot);
+        Directory.CreateDirectory(Path.Combine(_projectRoot, "src", "auth"));
+        await File.WriteAllTextAsync(Path.Combine(_projectRoot, "src", "auth", "A.java"), "// dev");
+
+        await InitRepoWithCommit(_worktree);
+        Directory.CreateDirectory(Path.Combine(_worktree, "src", "auth"));
+        Directory.CreateDirectory(Path.Combine(_worktree, "src", "test"));
+        await File.WriteAllTextAsync(Path.Combine(_worktree, "src", "auth", "A.java"), "// agent");
+        await File.WriteAllTextAsync(Path.Combine(_worktree, "src", "auth", "B.java"), "// agent B");
+        await File.WriteAllTextAsync(Path.Combine(_worktree, "src", "test", "ATest.java"), "// test");
+        return baseHash;
+    }
+
+    private Task<MergeOutcome> Merge(string baseHash, MergeResolution r) =>
+        WorktreeMerger.MergeAsync(_projectRoot, _worktree, ["src/auth/**"], baseHash, "nexus: merge",
+            CancellationToken.None, ["src/test/ATest.java"], r);
+
+    [Fact]
+    public async Task Guard_UncommittedDevEdit_ThrowsConflict()
+    {
+        var baseHash = await SetupConflictAsync();
+        var ex = await Assert.ThrowsAsync<DevEditConflictException>(() => Merge(baseHash, MergeResolution.Guard));
+        Assert.Equal(["src/auth/A.java"], ex.ConflictingFiles);
+        Assert.Equal("// dev", await File.ReadAllTextAsync(Path.Combine(_projectRoot, "src", "auth", "A.java")));
+    }
+
+    [Fact]
+    public async Task KeepMine_SkipsConflictingFile_CopiesRestAndContract()
+    {
+        var baseHash = await SetupConflictAsync();
+        var outcome = await Merge(baseHash, MergeResolution.KeepMine);
+
+        Assert.Equal(["src/auth/A.java"], outcome.SkippedConflicts);
+        Assert.Equal("// dev", await File.ReadAllTextAsync(Path.Combine(_projectRoot, "src", "auth", "A.java")));
+        Assert.True(File.Exists(Path.Combine(_projectRoot, "src", "auth", "B.java")));
+        Assert.True(File.Exists(Path.Combine(_projectRoot, "src", "test", "ATest.java")));
+    }
+
+    [Fact]
+    public async Task TakeAgent_OverwritesDevVersion()
+    {
+        var baseHash = await SetupConflictAsync();
+        await Merge(baseHash, MergeResolution.TakeAgent);
+        Assert.Equal("// agent", await File.ReadAllTextAsync(Path.Combine(_projectRoot, "src", "auth", "A.java")));
+    }
+
+    [Fact]
+    public async Task UnrelatedDevEdit_MergesWithLightWarning()
+    {
+        await InitRepoWithCommit(_projectRoot);
+        var baseHash = await GetHeadHash(_projectRoot);
+        await File.WriteAllTextAsync(Path.Combine(_projectRoot, "README.md"), "# dev changed this");
+        await InitRepoWithCommit(_worktree);
+        Directory.CreateDirectory(Path.Combine(_worktree, "src", "auth"));
+        await File.WriteAllTextAsync(Path.Combine(_worktree, "src", "auth", "A.java"), "// agent");
+
+        var outcome = await WorktreeMerger.MergeAsync(_projectRoot, _worktree, ["src/auth/**"], baseHash,
+            "nexus: merge", CancellationToken.None);
+
+        Assert.True(outcome.DevEditedOtherFiles);
+        Assert.Equal(["src/auth/A.java"], outcome.CopiedFiles);
+    }
+
     public async ValueTask DisposeAsync()
     {
         try { Directory.Delete(_projectRoot, recursive: true); } catch { }
