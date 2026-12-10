@@ -26,6 +26,6 @@ public partial class AgentStatusViewModel : ObservableObject
         {
             AgentId = info.Id,
             LiveStatus = info.Live,
-            LastSeen = info.LastSeen.ToString("HH:mm:ss")
+            LastSeen = info.LastSeen.ToLocalTime().ToString("HH:mm:ss")
         };
 }

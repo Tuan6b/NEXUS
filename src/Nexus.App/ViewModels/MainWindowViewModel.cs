@@ -25,6 +25,11 @@ public partial class MainWindowViewModel : ObservableObject
     // UC-03 step 3 / FR-32: activity log, newest entry first
     public ObservableCollection<string> ActivityLog { get; } = new();
 
+    // ── UC-03 Alt 1a/2a: task detail + filter ──
+    [ObservableProperty] private string _taskFilter = "";
+    [ObservableProperty] private bool _isDetailOpen;
+    [ObservableProperty] private string _detailText = "";
+
     // ── UC-07/08 review panel state ──
     [ObservableProperty] private bool _isReviewOpen;
     [ObservableProperty] private string _reviewTaskId = "";
@@ -43,6 +48,8 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private string _settingsWorkerModel = "";
     [ObservableProperty] private string _settingsFallbackModels = "";
     [ObservableProperty] private string _settingsCoordinatorModel = "";
+    [ObservableProperty] private string _settingsCoordinatorAdapter = "auto";
+    public IReadOnlyList<string> CoordinatorChoices => NexusSettings.KnownCoordinators;
     [ObservableProperty] private string _settingsErrors = "";
     public IReadOnlyList<string> WorkerAdapterChoices => NexusSettings.KnownAdapters;
     public ObservableCollection<AgentEntryViewModel> InstallableAgents { get; } =
@@ -87,6 +94,37 @@ public partial class MainWindowViewModel : ObservableObject
 
     partial void OnTaskInputChanged(string value) => SubmitCommand.NotifyCanExecuteChanged();
     partial void OnIsSubmittingChanged(bool value) => SubmitCommand.NotifyCanExecuteChanged();
+
+    // ── UC-03 Monitor: detail + filter ─────────────────────────────────────────
+
+    [RelayCommand]
+    private async Task ShowDetailsAsync(string taskId)
+    {
+        if (_host is null) return;
+        DetailText = "Loading…";
+        IsDetailOpen = true;
+        await Guard(async () =>
+        {
+            var marker = $"'{taskId}'";
+            var log = ActivityLog.Where(l => l.Contains(marker, StringComparison.Ordinal)).Reverse().ToList();
+            DetailText = await _host.GetTaskDetailsAsync(taskId) +
+                         $"\n\nActivity ({log.Count}):\n  " + string.Join("\n  ", log);
+        });
+    }
+
+    [RelayCommand] private void CloseDetails() => IsDetailOpen = false;
+
+    partial void OnTaskFilterChanged(string value)
+    {
+        foreach (var card in PendingTasks.Concat(RunningTasks).Concat(DoneTasks).Concat(FailedTasks))
+            card.MatchesFilter = card.Matches(value.Trim());
+    }
+
+    private void Place(TaskCardViewModel card)
+    {
+        card.MatchesFilter = card.Matches(TaskFilter.Trim());
+        ColumnFor(card.Status).Add(card);
+    }
 
     // ── UC-07 Review & approve ─────────────────────────────────────────────────
 
@@ -206,6 +244,8 @@ public partial class MainWindowViewModel : ObservableObject
         SettingsWorkerModel = s.WorkerModel ?? "";
         SettingsFallbackModels = string.Join(", ", s.FallbackModels);
         SettingsCoordinatorModel = s.CoordinatorModel ?? "";
+        SettingsCoordinatorAdapter = s.CoordinatorAdapter;
+        foreach (var a in InstallableAgents) a.IsEnabled = !s.DisabledAgents.Contains(a.Entry.Id);
         SettingsErrors = "";
         IsSettingsOpen = true;
         await RefreshAgentsAsync();
@@ -229,6 +269,8 @@ public partial class MainWindowViewModel : ObservableObject
             WorkerModel = NullIfBlank(SettingsWorkerModel),
             FallbackModels = SettingsFallbackModels.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             CoordinatorModel = NullIfBlank(SettingsCoordinatorModel),
+            CoordinatorAdapter = SettingsCoordinatorAdapter,
+            DisabledAgents = InstallableAgents.Where(a => !a.IsEnabled).Select(a => a.Entry.Id).ToArray(),
         };
         await Guard(async () =>
         {
@@ -302,7 +344,7 @@ public partial class MainWindowViewModel : ObservableObject
         {
             // Module names can repeat across runs — replace the old card rather than duplicate it.
             if (FindCard(item.Id) is { } old) RemoveFromAll(old);
-            PendingTasks.Add(TaskCardViewModel.FromDomain(item));
+            Place(TaskCardViewModel.FromDomain(item));
             Log($"Task '{item.Id}' created → PENDING (owns: {string.Join(", ", item.OwnsFiles)})");
         });
 
@@ -315,7 +357,7 @@ public partial class MainWindowViewModel : ObservableObject
 
             RemoveFromAll(card);
             card.Status = newStatus;
-            ColumnFor(newStatus).Add(card);
+            Place(card);
 
             Log($"Task '{taskId}' → {newStatus}");
         });
@@ -344,16 +386,16 @@ public partial class MainWindowViewModel : ObservableObject
         Dispatcher.UIThread.Post(() =>
         {
             var existing = Agents.FirstOrDefault(a => a.AgentId == info.Id);
-            if (existing is not null)
-            {
-                existing.LiveStatus = info.Live;
-                existing.LastSeen = info.LastSeen.ToString("HH:mm:ss");
-            }
-            else
+            if (existing is null)
             {
                 Agents.Add(AgentStatusViewModel.FromDomain(info));
+                Log($"Agent '{info.Id}' registered (type: {info.AdapterType})");
+                return;
             }
-            Log($"Agent '{info.Id}' registered (type: {info.AdapterType}, status: {info.Live})");
+            if (existing.LiveStatus != info.Live)
+                Log($"Agent '{info.Id}' → {info.Live}");
+            existing.LiveStatus = info.Live;
+            existing.LastSeen = info.LastSeen.ToLocalTime().ToString("HH:mm:ss");
         });
 
     private void OnTasksRestored(IEnumerable<TaskItem> tasks)
@@ -362,7 +404,7 @@ public partial class MainWindowViewModel : ObservableObject
         {
             var list = tasks.ToList();
             foreach (var t in list)
-                ColumnFor(t.Status).Add(TaskCardViewModel.FromDomain(t));
+                Place(TaskCardViewModel.FromDomain(t));
             if (list.Count > 0)
                 Log($"Restored {list.Count} open task(s) from previous session");
         });

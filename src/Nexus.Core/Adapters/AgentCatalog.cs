@@ -21,6 +21,8 @@ public static class AgentCatalog
         new("claude", "Claude Code", "claude", "@anthropic-ai/claude-code"),
     ];
 
+    public static AgentCatalogEntry Get(string id) => Entries.Single(e => e.Id == id);
+
     public static Task<bool> IsInstalledAsync(AgentCatalogEntry entry) =>
         CliDetector.IsInstalledAsync(entry.Command);
 

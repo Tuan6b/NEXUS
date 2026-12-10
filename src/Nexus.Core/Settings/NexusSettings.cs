@@ -14,8 +14,11 @@ public sealed record NexusSettings
     public string? WorkerModel { get; init; }           // FR-37, null = CLI default
     public string[] FallbackModels { get; init; } = []; // FR-26 quota failover order
     public string? CoordinatorModel { get; init; }      // FR-36, null = CLI default
+    public string CoordinatorAdapter { get; init; } = "auto"; // FR-36: auto | claude | opencode | stub
+    public string[] DisabledAgents { get; init; } = [];  // FR-42: catalog ids "auto" must skip
 
     public static readonly string[] KnownAdapters = ["auto", "opencode", "claude", "stub"];
+    public static readonly string[] KnownCoordinators = ["auto", "claude", "opencode", "stub"];
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
@@ -45,6 +48,9 @@ public sealed record NexusSettings
         if (MaxConcurrent is < 1 or > 20) errors.Add("Max concurrent agents must be between 1 and 20.");
         if (MaxRetries is < 0 or > 10) errors.Add("Max retries must be between 0 and 10.");
         if (!KnownAdapters.Contains(WorkerAdapter)) errors.Add($"Unknown worker adapter '{WorkerAdapter}'.");
+        if (!KnownCoordinators.Contains(CoordinatorAdapter)) errors.Add($"Unknown coordinator '{CoordinatorAdapter}'.");
+        if (DisabledAgents.Contains(WorkerAdapter)) errors.Add($"Worker '{WorkerAdapter}' is disabled — enable it or pick another.");
+        if (DisabledAgents.Contains(CoordinatorAdapter)) errors.Add($"Coordinator '{CoordinatorAdapter}' is disabled — enable it or pick another.");
         if (ProjectRoot is { Length: > 0 } && !Directory.Exists(ProjectRoot))
             errors.Add($"Project root does not exist: {ProjectRoot}");
         if (FallbackModels.Any(string.IsNullOrWhiteSpace)) errors.Add("Fallback models must not be blank.");
@@ -55,8 +61,10 @@ public sealed record NexusSettings
     // CLI default, or an Opus/Sonnet-class model.
     public string? CoordinatorModelWarning() =>
         CoordinatorModel is { Length: > 0 } m
-        && !m.Contains("opus", StringComparison.OrdinalIgnoreCase)
-        && !m.Contains("sonnet", StringComparison.OrdinalIgnoreCase)
-            ? $"Coordinator model '{m}' is below the recommended tier (Opus/Sonnet) — decomposition quality may suffer."
-            : null;
+            ? m.Contains("opus", StringComparison.OrdinalIgnoreCase) || m.Contains("sonnet", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : $"Coordinator model '{m}' is below the recommended tier (Opus/Sonnet) — decomposition quality may suffer."
+            : CoordinatorAdapter == "opencode"
+                ? "Coordinator runs on OpenCode's default model — set an Opus/Sonnet-class model for reliable decomposition."
+                : null;
 }

@@ -64,6 +64,7 @@ public sealed class QualityGate
 
         using var process = Process.Start(psi)
             ?? throw new InvalidOperationException("Failed to start 'mvn' — is Maven installed and in PATH?");
+        Adapters.ChildProcessTracker.Track(process);
         using var kill = ct.Register(() => { try { process.Kill(entireProcessTree: true); } catch { } });
 
         var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);

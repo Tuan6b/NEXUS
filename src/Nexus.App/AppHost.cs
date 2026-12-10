@@ -23,6 +23,10 @@ public sealed class AppHost : IAsyncDisposable
     private readonly AgentRepository _agentRepo;
     private readonly ContractRepository _contractRepo;
     private readonly RunMetaRepository _runMetaRepo;
+    private readonly TaskContextRepository _contextRepo;
+    // FR-30: live agent rows, refreshed by heartbeat/progress. Written only by the consumer
+    // loop; concurrent because the UI's task-detail view reads it.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, AgentInfo> _agents = new(StringComparer.Ordinal);
     private readonly string _nexusDir;
     private readonly WorkerReportBridge _bridge = new();
     private NexusMcpServer? _mcpServer;
@@ -54,6 +58,7 @@ public sealed class AppHost : IAsyncDisposable
         _agentRepo = new AgentRepository(_db);
         _contractRepo = new ContractRepository(_db);
         _runMetaRepo = new RunMetaRepository(_db);
+        _contextRepo = new TaskContextRepository(_db);
         _pipeline = new EventPipeline();
         _pipeline.RegisterHandler(HandleEventAsync);
     }
@@ -68,18 +73,18 @@ public sealed class AppHost : IAsyncDisposable
         _orchestrator = new NexusOrchestrator(new StubCoordinator(), new StubAdapter(_pipeline), _pipeline, bridge: _bridge);
         await ApplySettingsAsync(_settings);
 
-        // Crash recovery: reload open tasks from SQLite.
-        var openTasks = (await _taskRepo.LoadOpenTasksAsync()).ToList();
-        if (openTasks.Count > 0)
-            TasksRestored?.Invoke(openTasks);
+        // FR-45 / NFR-R2 crash recovery: show unfinished and awaiting-review tasks, then let
+        // the orchestrator resume the unfinished ones from their saved context.
+        var allTasks = (await _taskRepo.LoadAllAsync()).ToList();
+        var shown = allTasks.Where(t => t.Status is TaskStatus.Pending or TaskStatus.Running
+            or TaskStatus.Orphaned or TaskStatus.Done).ToList();
+        if (shown.Count > 0)
+            TasksRestored?.Invoke(shown);
 
         _consumerTask = _pipeline.RunConsumerLoopAsync(_cts.Token);
 
-        // Restored tasks have no live agent and their per-task context (instruction, contract
-        // paths) isn't persisted, so they can't be respawned — surface them as Escalated now
-        // instead of leaving them stuck in Pending/Running.
-        foreach (var t in openTasks)
-            await _orchestrator.HandleHeartbeatLostAsync(t.Id);
+        var contexts = (await _contextRepo.LoadAllAsync()).ToDictionary(c => c.TaskId, StringComparer.Ordinal);
+        await _orchestrator.RestoreAsync(allTasks, contexts, _cts.Token);
 
         // FR-23: heartbeat watchdog — reports silent tasks to the orchestrator (UC-06).
         _watchdog = new HeartbeatWatchdog(() => _taskRepo.LoadOpenTasksAsync(), _orchestrator.HandleHeartbeatLostAsync);
@@ -96,8 +101,11 @@ public sealed class AppHost : IAsyncDisposable
     {
         var errors = settings.Validate().ToList();
         if (errors.Count == 0 && settings.WorkerAdapter is not ("auto" or "stub")
-            && await SelectAdapterAsync(settings.WorkerAdapter) is null)
+            && await SelectAdapterAsync(settings.WorkerAdapter, settings) is null)
             errors.Add($"Worker adapter '{settings.WorkerAdapter}' is not installed — install it under Agents first.");
+        if (errors.Count == 0 && settings.CoordinatorAdapter is not ("auto" or "stub")
+            && await SelectCoordinatorAsync(settings.CoordinatorAdapter, settings, null) is null)
+            errors.Add($"Coordinator '{settings.CoordinatorAdapter}' is not installed — install it under Agents first.");
         if (errors.Count > 0) return errors;
 
         await settings.SaveAsync(SettingsPath);
@@ -108,32 +116,50 @@ public sealed class AppHost : IAsyncDisposable
 
     private async Task ApplySettingsAsync(NexusSettings s)
     {
-        ICoordinator coordinator = await ClaudeCliCoordinator.IsCliInstalledAsync()
-            ? new ClaudeCliCoordinator(s.CoordinatorModel)
-            : new StubCoordinator();
-        var adapter = await SelectAdapterAsync(s.WorkerAdapter) ?? await SelectAdapterAsync("auto") ?? new StubAdapter(_pipeline);
         var projectRoot = s.ResolveProjectRoot();
+        var coordinator = await SelectCoordinatorAsync(s.CoordinatorAdapter, s, projectRoot)
+            ?? await SelectCoordinatorAsync("auto", s, projectRoot) ?? new StubCoordinator();
+        var adapter = await SelectAdapterAsync(s.WorkerAdapter, s) ?? await SelectAdapterAsync("auto", s) ?? new StubAdapter(_pipeline);
         var shadow = new ShadowRepo(Path.Combine(projectRoot, ".nexus"));
 
         _orchestrator.Reconfigure(coordinator, adapter, shadow, projectRoot, s);
-        Log($"Config: coordinator={(coordinator is StubCoordinator ? "stub (claude CLI not found)" : "claude-cli")}, " +
+        Log($"Config: coordinator={(coordinator is ClaudeCliCoordinator c ? c.Cli : "stub")}, " +
             $"worker={adapter.Type}, max concurrent={s.MaxConcurrent}, max retries={s.MaxRetries}, project={projectRoot}");
     }
 
-    // "auto": first installed of OpenCode → Claude Code → stub. A named adapter returns null
-    // when its CLI isn't installed. Model comes per attempt from settings (AgentTask.Model).
-    private async Task<IAgentAdapter?> SelectAdapterAsync(string choice)
+    // FR-42: a disabled agent is never picked, explicitly or by "auto".
+    private static async Task<bool> UsableAsync(string id, NexusSettings s) =>
+        !s.DisabledAgents.Contains(id) && await AgentCatalog.IsInstalledAsync(AgentCatalog.Get(id));
+
+    // Worker. "auto": first usable of OpenCode → Claude Code → stub. A named adapter returns
+    // null when unusable. Model comes per attempt from settings (AgentTask.Model).
+    private async Task<IAgentAdapter?> SelectAdapterAsync(string choice, NexusSettings s)
     {
-        var openCode = new OpenCodeAdapter(_bridge, _mcpServer!.Port);
-        var claude = new ClaudeCliWorkerAdapter(_bridge, _mcpServer.McpConfigJson);
+        IAgentAdapter OpenCode() => new OpenCodeAdapter(_bridge, _mcpServer!.Port);
+        IAgentAdapter Claude() => new ClaudeCliWorkerAdapter(_bridge, _mcpServer!.McpConfigJson);
         return choice switch
         {
-            "opencode" => await openCode.DetectInstalledAsync() ? openCode : null,
-            "claude" => await claude.DetectInstalledAsync() ? claude : null,
+            "opencode" => await UsableAsync("opencode", s) ? OpenCode() : null,
+            "claude" => await UsableAsync("claude", s) ? Claude() : null,
             "stub" => new StubAdapter(_pipeline),
-            _ => await openCode.DetectInstalledAsync() ? openCode
-               : await claude.DetectInstalledAsync() ? claude
+            _ => await UsableAsync("opencode", s) ? OpenCode()
+               : await UsableAsync("claude", s) ? Claude()
                : new StubAdapter(_pipeline),
+        };
+    }
+
+    // FR-36 coordinator. "auto": Claude Code (best decomposition, §4.1) → OpenCode → stub.
+    private static async Task<ICoordinator?> SelectCoordinatorAsync(string choice, NexusSettings s, string? projectRoot)
+    {
+        ICoordinator Cli(string cli) => new ClaudeCliCoordinator(s.CoordinatorModel, cli: cli, workingDirectory: projectRoot);
+        return choice switch
+        {
+            "claude" => await UsableAsync("claude", s) ? Cli("claude") : null,
+            "opencode" => await UsableAsync("opencode", s) ? Cli("opencode") : null,
+            "stub" => new StubCoordinator(),
+            _ => await UsableAsync("claude", s) ? Cli("claude")
+               : await UsableAsync("opencode", s) ? Cli("opencode")
+               : new StubCoordinator(),
         };
     }
 
@@ -176,6 +202,31 @@ public sealed class AppHost : IAsyncDisposable
             ?? throw new InvalidOperationException($"No such task: {taskId}");
         if (task.Status != expected)
             throw new InvalidOperationException($"Task '{taskId}' is {task.Status}, expected {expected}.");
+    }
+
+    // UC-03 Alt 1a: everything known about one task (the UI appends its activity-log lines).
+    public async Task<string> GetTaskDetailsAsync(string taskId)
+    {
+        var task = await _taskRepo.GetByIdAsync(taskId)
+            ?? throw new InvalidOperationException($"No such task: {taskId}");
+        var info = _orchestrator.GetTaskInfo(taskId);
+        var instruction = (await _contextRepo.LoadAllAsync()).FirstOrDefault(c => c.TaskId == taskId)?.Instruction;
+        var agent = _agents.TryGetValue(AgentInfo.ForTask(taskId), out var a)
+            ? $"{a.Id} ({a.AdapterType}) {a.Live}, last seen {a.LastSeen.ToLocalTime():HH:mm:ss}"
+            : "(none this session)";
+        return $"""
+            Task:        {task.Id}
+            Status:      {task.Status}   progress {task.ProgressPercent}%   retries {task.RetryCount}
+            Agent:       {agent}
+            Run:         {task.RunId}
+            Owns:        {string.Join(", ", task.OwnsFiles)}
+            Depends on:  {(task.DependsOn.Length == 0 ? "-" : string.Join(", ", task.DependsOn))}
+            Contract:    {(info is null ? "-" : string.Join(", ", info.ContractFiles))}
+            Worktree:    {info?.WorktreePath ?? "-"}
+
+            Instruction:
+            {instruction ?? "(not saved)"}
+            """;
     }
 
     // UC-07 steps 1-2: summary (changed files) + unified diff of the agent's work.
@@ -244,6 +295,10 @@ public sealed class AppHost : IAsyncDisposable
         // This is the ONLY place that writes to SQLite
         switch (evt)
         {
+            case TaskContextSavedEvent e:
+                await _contextRepo.UpsertAsync(e.Context);
+                break;
+
             case TaskCreatedEvent e:
                 await _taskRepo.UpsertAsync(e.Task);
                 TaskCreated?.Invoke(e.Task);
@@ -283,11 +338,23 @@ public sealed class AppHost : IAsyncDisposable
                     TaskProgressUpdated?.Invoke(e.TaskId, e.Percent, e.Note);
                 }
                 _watchdog?.RecordHeartbeat(e.TaskId); // progress proves liveness too
+                await TouchAgentAsync(e.TaskId);
                 break;
 
             case AgentRegisteredEvent e:
+                _agents[e.Agent.Id] = e.Agent;
                 await _agentRepo.UpsertAsync(e.Agent);
                 AgentRegistered?.Invoke(e.Agent);
+                break;
+
+            case AgentStatusChangedEvent e:
+                if (_agents.TryGetValue(e.AgentId, out var agent))
+                {
+                    agent = agent with { Live = e.NewStatus, LastSeen = DateTimeOffset.UtcNow };
+                    _agents[e.AgentId] = agent;
+                    await _agentRepo.UpsertAsync(agent);
+                    AgentRegistered?.Invoke(agent);
+                }
                 break;
 
             case ContractPublishedEvent e:
@@ -318,8 +385,20 @@ public sealed class AppHost : IAsyncDisposable
             case HeartbeatEvent e:
                 // FR-23: feed the watchdog so RUNNING tasks aren't falsely marked ORPHANED.
                 _watchdog?.RecordHeartbeat(e.TaskId);
+                await TouchAgentAsync(e.TaskId);
                 break;
         }
+    }
+
+    // FR-30: a heartbeat or progress report refreshes the task's agent last_seen (ALIVE).
+    private async Task TouchAgentAsync(string taskId)
+    {
+        var id = AgentInfo.ForTask(taskId);
+        if (!_agents.TryGetValue(id, out var agent)) return;
+        agent = agent with { Live = AgentLiveStatus.Alive, LastSeen = DateTimeOffset.UtcNow };
+        _agents[id] = agent;
+        await _agentRepo.UpsertAsync(agent);
+        AgentRegistered?.Invoke(agent);
     }
 
     // FR-46: one JSON file per run, rewritten as task statuses settle (approve/reject).

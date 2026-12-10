@@ -53,6 +53,17 @@ public static class DatabaseInitializer
                 PRIMARY KEY (Module, Method)
             );
 
+            CREATE TABLE IF NOT EXISTS TaskContexts (
+                TaskId TEXT PRIMARY KEY,
+                RunId TEXT NOT NULL,
+                Instruction TEXT NOT NULL,
+                BaselineHash TEXT,
+                InterfacePath TEXT,
+                TestPath TEXT,
+                ProjectRoot TEXT,
+                BaseCommitHash TEXT
+            );
+
             CREATE TABLE IF NOT EXISTS RunMeta (
                 RunId TEXT PRIMARY KEY,
                 Instruction TEXT NOT NULL,

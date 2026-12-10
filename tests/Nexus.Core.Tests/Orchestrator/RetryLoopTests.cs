@@ -187,6 +187,61 @@ public sealed class RetryLoopTests
         Assert.Equal(2, peak);
     }
 
+    // ── FR-45 / NFR-R2: resume after a NEXUS restart ──
+
+    private static TaskItem Item(string id, TaskStatus status, params string[] deps) =>
+        new(id, "old-adapter", status, 40, [$"src/{id}/**"], deps, 1, "run1");
+
+    private static TaskContextRecord Ctx(string id) =>
+        new(id, "run1", $"implement {id}", null, $"I{id}.java", $"{id}Test.java", null, null);
+
+    [Fact]
+    public async Task Restore_ResumesInterruptedTask_KeepsDoneReviewable_EscalatesContextless()
+    {
+        var sink = new RecordingSink();
+        var adapter = new FakeAdapter((t, _, _) => Task.FromResult(Ok(t)));
+        var orchestrator = new NexusOrchestrator(new StubCoordinator(), adapter, sink);
+        var all = new[] { Item("auth", TaskStatus.Done), Item("booking", TaskStatus.Running, "auth"), Item("legacy", TaskStatus.Pending) };
+        var contexts = new Dictionary<string, TaskContextRecord> { ["auth"] = Ctx("auth"), ["booking"] = Ctx("booking") };
+
+        await orchestrator.RestoreAsync(all, contexts, CancellationToken.None);
+        var run = await sink.RunCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(["auth", "booking"], run.DoneModules.Order()); // auth was already done before the restart
+        var call = Assert.Single(adapter.Calls);
+        Assert.Equal("implement booking", call.Instruction);
+        Assert.Contains("NEXUS restarted", call.ResumeHint);
+        Assert.Equal([TaskStatus.Pending, TaskStatus.Running, TaskStatus.Done], sink.StatusesOf("booking"));
+        Assert.NotNull(orchestrator.GetTaskInfo("auth"));               // reviewable again
+        Assert.Equal([TaskStatus.Escalated], sink.StatusesOf("legacy")); // no saved context
+    }
+
+    [Fact]
+    public async Task Restore_DependencyFailedBeforeRestart_FailsDependent()
+    {
+        var sink = new RecordingSink();
+        var adapter = new FakeAdapter((t, _, _) => Task.FromResult(Ok(t)));
+        var orchestrator = new NexusOrchestrator(new StubCoordinator(), adapter, sink);
+        var all = new[] { Item("auth", TaskStatus.Escalated), Item("booking", TaskStatus.Pending, "auth") };
+        var contexts = new Dictionary<string, TaskContextRecord> { ["auth"] = Ctx("auth"), ["booking"] = Ctx("booking") };
+
+        await orchestrator.RestoreAsync(all, contexts, CancellationToken.None);
+        var run = await sink.RunCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Empty(adapter.Calls);
+        Assert.Contains("booking", run.FailedModules);
+    }
+
+    [Fact]
+    public async Task Attempt_RegistersTaskAgent_ThenIdleOnSuccess()
+    {
+        var sink = new RecordingSink();
+        await RunAsync(sink, new FakeAdapter((t, _, _) => Task.FromResult(Ok(t))));
+
+        Assert.Contains(sink.Events.OfType<AgentRegisteredEvent>(), e => e.Agent.Id == "auth-agent" && e.Agent.Live == AgentLiveStatus.Alive);
+        Assert.Contains(sink.Events.OfType<AgentStatusChangedEvent>(), e => e.AgentId == "auth-agent" && e.NewStatus == AgentLiveStatus.Idle);
+    }
+
     private static void InterlockedMax(ref int target, int value)
     {
         int seen;

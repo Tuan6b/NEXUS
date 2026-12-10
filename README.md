@@ -29,12 +29,14 @@ The app creates `.nexus/state.db` (SQLite, WAL mode) in the application's base d
 
 ## Usage
 
-1. **Settings** (top right): project root, max concurrent agents (default 5), max retries (default 3), worker agent (`auto` / `opencode` / `claude` / `stub`), worker model, quota fallback models, coordinator model. Saved to `.nexus/settings.json`; applies to the next run. The **Agents** section detects OpenCode / Claude Code and installs a missing one via `npm install -g` after showing source + size and asking for confirmation.
+1. **Settings** (top right): project root, max concurrent agents (default 5), max retries (default 3), coordinator (`auto` / `claude` / `opencode` / `stub`) and its model, worker agent (`auto` / `opencode` / `claude` / `stub`) and its model, quota fallback models. Agents can be enabled or disabled. Saved to `.nexus/settings.json`; applies to the next run. The **Agents** section detects OpenCode / Claude Code and installs a missing one via `npm install -g` after showing source + size and asking for confirmation.
 2. Type a task and **Submit**. The coordinator (`claude -p`, or a stub if Claude Code isn't installed) decomposes it, forks a fresh shadow worktree per module from the project's committed HEAD, writes an interface + JUnit test into each, and the tasks appear as PENDING.
 3. Tasks start as soon as their dependencies are Done and a slot is free. Workers report back over the embedded MCP server; `report_done` runs a test-tamper check, a scope check, then `mvn compile` + `mvn test`.
 4. A failed attempt (red build/tests, `report_failed`, no report, or >90 s without heartbeat/progress) is respawned with a resume hint (task, contract, diff so far, failure reason). Quota errors fail over to the next fallback model. After *max retries* the task is ESCALATED. Scope violations and test tampering fail immediately.
 5. On a Done card: **Review** shows the changed files + diff, with **Approve**, **Request fix** (respawn with your feedback) and **Reject** (discard the worktree). Approve copies the files into the project with one commit. If you edited the same files since the run started (committed or not), you choose **Keep mine** / **Take agent's** / **View both diffs**, or close to postpone.
 6. Each run is exported to `.nexus/history/run-*.json`, updated when you approve or reject.
+7. Click a task name for its details (status, agent, retries, scope, instruction, log lines). The filter box narrows the board by task, agent or status. The agent panel shows one agent per task: ALIVE while it reports, IDLE when done, DISCONNECTED when it failed or went silent.
+8. If NEXUS is closed or crashes mid-run, unfinished tasks resume on the next start from their saved context and the work left in their worktree. Tasks waiting for review stay reviewable. On Windows, agent and build processes are killed when NEXUS exits.
 
 ## Architecture
 
@@ -82,11 +84,8 @@ tests/
 
 | | |
 |---|---|
-| UC-11 API / local-model agents | API keys in the OS keychain, ollama/lmstudio endpoints. Kept out because NEXUS only drives CLIs headlessly. |
-| Resume after a NEXUS restart | Open tasks are restored and marked ESCALATED, because their instruction and contract context isn't persisted. Resubmit them. |
-| Per-agent profile YAML (FR-09) | The model and fallbacks are global settings for now. |
-| Agent uninstall/remove (FR-42) | Choose the worker in Settings instead. |
-| Coordinator adapter choice (FR-36) | The coordinator is always Claude Code (or the stub). Only its model can be configured. |
-| Task detail view and filters (UC-03 1a/2a) | Not built. |
-| Zombie-process Job Objects / PDEATHSIG | Child processes are killed on cancel, but not if NEXUS itself is hard-killed. |
+| UC-11 API / local-model agents | API keys in the OS keychain, ollama/lmstudio endpoints. Left out because NEXUS only drives CLIs headlessly. |
+| Per-agent profile YAML (FR-09) | Models and fallbacks are global settings. Scope comes from the coordinator per task. |
+| Uninstalling an agent (FR-42) | Agents can be enabled or disabled in Settings. There is no uninstall. |
+| Kill-on-exit on Linux/macOS (NFR-Po2) | Windows uses a kill-on-close Job Object. Elsewhere it is best effort on exit, which doesn't survive `kill -9`. |
 | agy (Antigravity) | Not supported: its provider no longer permits headless driving. |

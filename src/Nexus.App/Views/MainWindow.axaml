@@ -17,6 +17,14 @@
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="Foreground" Value="#1E1E2E"/>
         </Style>
+        <Style Selector="Button.link">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Foreground" Value="#CDD6F4"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
         <Style Selector="TextBlock.label">
             <Setter Property="Foreground" Value="#BAC2DE"/>
             <Setter Property="FontSize" Value="12"/>
@@ -95,7 +103,10 @@
         </Border>
 
         <Panel>
-            <!-- Region 2: Task board (kanban) -->
+            <!-- Region 2: Task board (kanban), with UC-03 Alt 2a filter -->
+            <DockPanel>
+            <TextBox DockPanel.Dock="Top" Text="{Binding TaskFilter}" Margin="12,8,12,0"
+                     PlaceholderText="Filter by task, agent or status…" Background="#313244" Foreground="#CDD6F4"/>
             <Grid ColumnDefinitions="*,*,*,*" Margin="8,8,8,8">
 
                 <!-- Pending (incl. Orphaned awaiting respawn) -->
@@ -106,10 +117,11 @@
                     <ItemsControl ItemsSource="{Binding PendingTasks}" Background="#1E1E2E">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:TaskCardViewModel">
-                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
+                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2" IsVisible="{Binding MatchesFilter}">
                                     <StackPanel>
-                                        <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
-                                                   Foreground="#CDD6F4" FontSize="13"/>
+                                        <Button Classes="link" Content="{Binding TaskId}" ToolTip.Tip="Details"
+                                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ShowDetailsCommand}"
+                                                CommandParameter="{Binding TaskId}"/>
                                         <TextBlock Text="{Binding StatusLabel}" Foreground="#6C7086" FontSize="11"/>
                                         <TextBlock Text="{Binding StatusNote}" Foreground="#FAB387" FontSize="10"/>
                                     </StackPanel>
@@ -127,10 +139,11 @@
                     <ItemsControl ItemsSource="{Binding RunningTasks}" Background="#1E1E2E">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:TaskCardViewModel">
-                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
+                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2" IsVisible="{Binding MatchesFilter}">
                                     <StackPanel>
-                                        <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
-                                                   Foreground="#CDD6F4" FontSize="13"/>
+                                        <Button Classes="link" Content="{Binding TaskId}" ToolTip.Tip="Details"
+                                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ShowDetailsCommand}"
+                                                CommandParameter="{Binding TaskId}"/>
                                         <ProgressBar Value="{Binding ProgressPercent}" Maximum="100"
                                                      Height="6" Margin="0,4,0,2" Foreground="#FAB387"/>
                                         <TextBlock Text="{Binding StatusNote}" Foreground="#6C7086"
@@ -150,10 +163,11 @@
                     <ItemsControl ItemsSource="{Binding DoneTasks}" Background="#1E1E2E">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:TaskCardViewModel">
-                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
+                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2" IsVisible="{Binding MatchesFilter}">
                                     <StackPanel>
-                                        <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
-                                                   Foreground="#CDD6F4" FontSize="13"/>
+                                        <Button Classes="link" Content="{Binding TaskId}" ToolTip.Tip="Details"
+                                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ShowDetailsCommand}"
+                                                CommandParameter="{Binding TaskId}"/>
                                         <TextBlock Text="{Binding StatusLabel}" Foreground="#A6E3A1" FontSize="11"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Spacing="4"
                                                     IsVisible="{Binding CanReview}">
@@ -182,10 +196,11 @@
                     <ItemsControl ItemsSource="{Binding FailedTasks}" Background="#1E1E2E">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:TaskCardViewModel">
-                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
+                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2" IsVisible="{Binding MatchesFilter}">
                                     <StackPanel>
-                                        <TextBlock Text="{Binding TaskId}" FontWeight="SemiBold"
-                                                   Foreground="#CDD6F4" FontSize="13"/>
+                                        <Button Classes="link" Content="{Binding TaskId}" ToolTip.Tip="Details"
+                                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ShowDetailsCommand}"
+                                                CommandParameter="{Binding TaskId}"/>
                                         <TextBlock Text="{Binding StatusLabel}" Foreground="#F38BA8" FontSize="11"/>
                                     </StackPanel>
                                 </Border>
@@ -194,6 +209,26 @@
                     </ItemsControl>
                 </StackPanel>
             </Grid>
+            </DockPanel>
+
+            <!-- UC-03 Alt 1a: task detail -->
+            <Border IsVisible="{Binding IsDetailOpen}" Background="#E6181825">
+                <Border Margin="24" Padding="12" Background="#1E1E2E" CornerRadius="8" MaxWidth="900"
+                        BorderThickness="1" BorderBrush="#45475A">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right" Classes="small" Content="Close"
+                                    Background="#45475A" Foreground="#CDD6F4"
+                                    Command="{Binding CloseDetailsCommand}"/>
+                            <TextBlock Text="Task details" FontSize="15" FontWeight="SemiBold" Foreground="#CDD6F4"/>
+                        </DockPanel>
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" Background="#11111B">
+                            <SelectableTextBlock Text="{Binding DetailText}" Foreground="#CDD6F4" Margin="8"
+                                                 FontSize="12" FontFamily="Cascadia Code,Consolas,Monospace"/>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Border>
+            </Border>
 
             <!-- UC-07 review panel / UC-08 dev-edit conflict -->
             <Border IsVisible="{Binding IsReviewOpen}" Background="#E6181825">
@@ -276,8 +311,17 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <TextBlock Classes="label" Text="Coordinator model (Claude Code; blank = CLI default)"/>
-                                <TextBox Text="{Binding SettingsCoordinatorModel}" Background="#313244" Foreground="#CDD6F4"/>
+                                <Grid ColumnDefinitions="Auto,12,*">
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Classes="label" Text="Coordinator"/>
+                                        <ComboBox ItemsSource="{Binding CoordinatorChoices}"
+                                                  SelectedItem="{Binding SettingsCoordinatorAdapter}" MinWidth="160"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Classes="label" Text="Coordinator model (blank = CLI default)"/>
+                                        <TextBox Text="{Binding SettingsCoordinatorModel}" Background="#313244" Foreground="#CDD6F4"/>
+                                    </StackPanel>
+                                </Grid>
 
                                 <TextBlock Classes="label" Text="Worker agent"/>
                                 <ComboBox ItemsSource="{Binding WorkerAdapterChoices}"
@@ -305,6 +349,8 @@
                                                                 Background="#89B4FA" IsVisible="{Binding CanInstall}"
                                                                 Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).InstallAgentCommand}"
                                                                 CommandParameter="{Binding}"/>
+                                                        <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsEnabled}"
+                                                                  ToolTip.Tip="Enabled — NEXUS may use this agent" Margin="0,0,6,0"/>
                                                         <TextBlock Text="{Binding DisplayName}" Foreground="#CDD6F4"
                                                                    FontWeight="SemiBold" VerticalAlignment="Center"/>
                                                         <TextBlock Text="{Binding State}" Foreground="#6C7086"

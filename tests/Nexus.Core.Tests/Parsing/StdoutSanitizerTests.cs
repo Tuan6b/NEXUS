@@ -54,3 +54,23 @@ public class StdoutSanitizerTests
         Assert.Equal("Green text normal", result);
     }
 }
+
+// opencode run may echo the prompt, which names the markers and holds a schema example.
+public sealed class StdoutSanitizerEchoTests
+{
+    [Fact]
+    public void ExtractJson_EchoedPromptBeforePayload_ReturnsRealPayload()
+    {
+        const string stdout = """
+            > Output ONLY valid JSON wrapped exactly between <<<JSON>>> and <<<END>>> markers.
+            > Schema: {"subtasks":[{"module":"<kebab-name>","instruction":"<coding task>"}]}
+            <<<JSON>>>
+            {"subtasks":[{"module":"auth","instruction":"do it","owns_files":["src/auth/**"],"depends_on":[]}]}
+            <<<END>>>
+            """;
+        var json = Nexus.Core.Parsing.StdoutSanitizer.ExtractJson(stdout);
+        Assert.NotNull(json);
+        Assert.Contains("\"auth\"", json);
+        Assert.DoesNotContain("kebab-name", json);
+    }
+}

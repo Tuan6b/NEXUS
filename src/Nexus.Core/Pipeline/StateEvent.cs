@@ -26,6 +26,9 @@ public record HeartbeatEvent(string TaskId, DateTimeOffset Timestamp) : StateEve
 // UC-06 step 4: task goes back to PENDING for a respawn; RetryCount persisted by the consumer.
 public record TaskRetryingEvent(string TaskId, int RetryCount, string Reason) : StateEvent;
 
+// FR-45: persisted so the task can be respawned after a NEXUS restart.
+public record TaskContextSavedEvent(TaskContextRecord Context) : StateEvent;
+
 // Human-readable line for the activity log (FR-32). Not persisted.
 public record ActivityEvent(string Message) : StateEvent;
 

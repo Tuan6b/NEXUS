@@ -35,6 +35,7 @@ public sealed class NexusOrchestrator
         public int Retries { get; set; }
         public int ModelIndex { get; set; }
         public CancellationTokenSource? AttemptCts { get; set; }
+        public string? ResumeHint { get; set; } // first attempt after a NEXUS restart
     }
 
     private ICoordinator _coordinator;
@@ -94,6 +95,11 @@ public sealed class NexusOrchestrator
         if (cycle is not null)
             throw new InvalidOperationException($"Circular dependency detected: {cycle}");
 
+        // FR-29: snapshot project HEAD before anything else — it must be the same commit the
+        // worktrees fork from, or a dev commit landing in between would escape the guard.
+        if (run.ProjectRoot is not null)
+            run.BaseCommitHash = await ShadowRepo.TryGetProjectHeadHashAsync(run.ProjectRoot, ct);
+
         // FR-27: prepare shadow repo and per-module worktrees before spawning agents.
         if (run.Shadow is not null)
         {
@@ -135,17 +141,11 @@ public sealed class NexusOrchestrator
         foreach (var state in states)
         {
             _tasks[state.Item.Id] = state;
+            await _sink.PublishCriticalAsync(new TaskContextSavedEvent(new TaskContextRecord(
+                state.Item.Id, run.RunId, state.Instruction, state.Baseline, state.InterfacePath,
+                state.TestPath, run.ProjectRoot, run.BaseCommitHash)), ct);
             await _sink.PublishCriticalAsync(new TaskCreatedEvent(state.Item), ct);
         }
-
-        // Instance ID is distinct from adapter type ("stub" → "stub-agent-1")
-        var agentInfo = new AgentInfo(
-            $"{agentId}-agent-1", run.Adapter.Type, run.Adapter.Source, AgentLiveStatus.Alive, DateTimeOffset.UtcNow);
-        await _sink.PublishCriticalAsync(new AgentRegisteredEvent(agentInfo), ct);
-
-        // FR-29: snapshot project HEAD before agents touch anything (dev-edit guard).
-        if (run.ProjectRoot is not null)
-            run.BaseCommitHash = await ShadowRepo.TryGetProjectHeadHashAsync(run.ProjectRoot, ct);
 
         var modules = states.Select(s => s.Item.Id).ToArray();
         await _sink.PublishCriticalAsync(
@@ -162,10 +162,11 @@ public sealed class NexusOrchestrator
     // Dependency-driven scheduler: a task starts as soon as all its dependencies are Done
     // (FR-15) and a slot is free (FR-35, inside RunTaskAsync). A failed dependency fails its
     // dependents instead of leaving the run waiting forever.
-    private async Task RunAllAsync(RunContext run, List<TaskState> states, CancellationToken ct)
+    private async Task RunAllAsync(RunContext run, List<TaskState> states, CancellationToken ct,
+        IEnumerable<string>? alreadyDone = null, IEnumerable<string>? alreadyFailed = null)
     {
-        var done = new HashSet<string>(StringComparer.Ordinal);
-        var failed = new HashSet<string>(StringComparer.Ordinal);
+        var done = new HashSet<string>(alreadyDone ?? [], StringComparer.Ordinal);
+        var failed = new HashSet<string>(alreadyFailed ?? [], StringComparer.Ordinal);
         var pending = new List<TaskState>(states);
         var running = new Dictionary<Task<bool>, string>();
 
@@ -222,6 +223,8 @@ public sealed class NexusOrchestrator
         var id = s.Item.Id;
         var settings = s.Run.Settings;
         await s.Run.Slots.WaitAsync(ct);
+        hint ??= s.ResumeHint;
+        s.ResumeHint = null;
         try
         {
             while (true)
@@ -291,6 +294,20 @@ public sealed class NexusOrchestrator
 
         var agentTask = new AgentTask(id, s.Instruction, s.Item.OwnsFiles, worktreePath, hint, CurrentModel(s));
 
+        var agentId = AgentInfo.ForTask(id);
+        await _sink.PublishCriticalAsync(new AgentRegisteredEvent(new AgentInfo(
+            agentId, s.Run.Adapter.Type, s.Run.Adapter.Source, AgentLiveStatus.Alive, DateTimeOffset.UtcNow)), ct);
+
+        var result = await RunAdapterAsync(s, agentTask, ct);
+        // FR-30: finished cleanly → IDLE; died or failed → DISCONNECTED.
+        await _sink.PublishCriticalAsync(new AgentStatusChangedEvent(agentId,
+            result.Success ? AgentLiveStatus.Idle : AgentLiveStatus.Disconnected), ct);
+        return result;
+    }
+
+    private async Task<AgentRunResult> RunAdapterAsync(TaskState s, AgentTask agentTask, CancellationToken ct)
+    {
+        var id = s.Item.Id;
         using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         s.AttemptCts = attemptCts;
         try
@@ -325,11 +342,84 @@ public sealed class NexusOrchestrator
             return;
         }
 
-        // Running in the DB but unknown here: restored after a NEXUS restart. Its process is
-        // gone and its instruction/contract context was not persisted, so it can't be respawned.
+        // Running in the DB but unknown here: its context was never persisted (a task from
+        // before FR-45 persistence existed), so it can't be respawned.
+        await EscalateUnresumableAsync(taskId);
+    }
+
+    private async Task EscalateUnresumableAsync(string taskId)
+    {
         await _sink.PublishCriticalAsync(new ActivityEvent(
-            $"Task '{taskId}' was running when NEXUS last exited and cannot be resumed — resubmit it."));
+            $"Task '{taskId}' was open when NEXUS last exited and has no saved context — resubmit it."));
         await _sink.PublishCriticalAsync(new TaskStatusChangedEvent(taskId, TaskStatus.Escalated));
+    }
+
+    // FR-45 / NFR-R2: after a restart, rebuild per-task state from SQLite. Done tasks become
+    // reviewable again; Pending/Running/Orphaned ones are rescheduled with the current adapter
+    // and settings, continuing from the WIP left in their worktree (NFR-R1).
+    public async Task RestoreAsync(IReadOnlyList<TaskItem> allTasks,
+        IReadOnlyDictionary<string, TaskContextRecord> contexts, CancellationToken ct)
+    {
+        static bool Open(TaskStatus s) => s is TaskStatus.Pending or TaskStatus.Running or TaskStatus.Orphaned;
+
+        foreach (var runTasks in allTasks.GroupBy(t => t.RunId))
+        {
+            RunContext? run = null;
+            var resumable = new List<TaskState>();
+            foreach (var t in runTasks.Where(t => Open(t.Status) || t.Status == TaskStatus.Done))
+            {
+                if (!contexts.TryGetValue(t.Id, out var c) || c.RunId != t.RunId)
+                {
+                    if (Open(t.Status)) await EscalateUnresumableAsync(t.Id);
+                    continue;
+                }
+
+                run ??= new RunContext(t.RunId, _adapter,
+                    c.ProjectRoot is null ? null : new ShadowRepo(Path.Combine(c.ProjectRoot, ".nexus")),
+                    c.ProjectRoot, _settings, new SemaphoreSlim(Math.Max(1, _settings.MaxConcurrent)))
+                    { BaseCommitHash = c.BaseCommitHash };
+
+                var state = new TaskState(t, c.Instruction, run)
+                {
+                    Baseline = c.BaselineHash, InterfacePath = c.InterfacePath, TestPath = c.TestPath,
+                    Retries = t.RetryCount,
+                };
+                _tasks[t.Id] = state;
+                if (!Open(t.Status)) continue;
+
+                // Worktree gone (deleted, moved project) → nothing to continue from, and every
+                // respawn would fail the same way. Hand it to the dev instead of burning retries.
+                if (run.Shadow is not null && !Directory.Exists(WorktreePathOf(state)))
+                {
+                    _tasks.TryRemove(t.Id, out _);
+                    await _sink.PublishCriticalAsync(new ActivityEvent(
+                        $"Task '{t.Id}' can't resume — its worktree {WorktreePathOf(state)} no longer exists."), ct);
+                    await _sink.PublishCriticalAsync(new TaskStatusChangedEvent(t.Id, TaskStatus.Escalated), ct);
+                    continue;
+                }
+
+                if (t.Status != TaskStatus.Pending)
+                {
+                    state.ResumeHint = "NEXUS restarted while this task was running. Your previous partial " +
+                                       "work is still in the worktree — review it and continue.";
+                    await _sink.PublishCriticalAsync(new TaskStatusChangedEvent(t.Id, TaskStatus.Pending), ct);
+                }
+                resumable.Add(state);
+            }
+
+            if (run is null || resumable.Count == 0) continue;
+
+            var settled = runTasks.Where(t => !Open(t.Status)).ToList();
+            var done = settled.Where(t => t.Status is TaskStatus.Done or TaskStatus.Merged).Select(t => t.Id);
+            var failed = settled.Where(t => t.Status is not (TaskStatus.Done or TaskStatus.Merged)).Select(t => t.Id);
+            await _sink.PublishCriticalAsync(new ActivityEvent(
+                $"Resuming {resumable.Count} unfinished task(s) of run {run.RunId[..Math.Min(8, run.RunId.Length)]}"), ct);
+
+            var states = resumable;
+            _ = Task.Run(() => RunAllAsync(run, states, ct, done, failed), ct)
+                  .ContinueWith(t => ReportRunFailure(t.Exception!, run.RunId, states),
+                      CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        }
     }
 
     // UC-07 Alt 3a: respawn a Done task with the developer's review feedback as the hint.
