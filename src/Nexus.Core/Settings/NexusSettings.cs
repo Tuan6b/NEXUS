@@ -17,6 +17,16 @@ public sealed record NexusSettings
     public string CoordinatorAdapter { get; init; } = "auto"; // FR-36: auto | claude | opencode | stub
     public string[] DisabledAgents { get; init; } = [];  // FR-42: catalog ids "auto" must skip
 
+    // FR-09: from the worker's profile at apply time, never saved to settings.json.
+    [System.Text.Json.Serialization.JsonIgnore] public string[] ScopeLimit { get; init; } = [];
+
+    public NexusSettings WithProfile(AgentProfile? p) => p is null ? this : this with
+    {
+        WorkerModel = p.Model ?? WorkerModel,
+        FallbackModels = p.FallbackModels ?? FallbackModels,
+        ScopeLimit = p.Scope?.Owns ?? [],
+    };
+
     public static readonly string[] KnownAdapters = ["auto", "opencode", "claude", "stub"];
     public static readonly string[] KnownCoordinators = ["auto", "claude", "opencode", "stub"];
 

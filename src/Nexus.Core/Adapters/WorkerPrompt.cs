@@ -18,6 +18,10 @@ internal static class WorkerPrompt
     {
         var prompt = $"{SystemPrompt}\n\nTask: {task.Instruction}\n" +
                      $"Owned files: {string.Join(", ", task.OwnsFiles)}\n" +
+                     (task.InterfacePath is null ? "" : $"Interface to implement: {task.InterfacePath}\n") +
+                     (task.TestPath is null ? "" :
+                         "Coordinator test (READ-ONLY even if it matches your owned files — editing it rejects " +
+                         $"the task; make it pass by changing your code): {task.TestPath}\n") +
                      $"Task ID (pass this as task_id to every MCP call): {task.TaskId}";
         return task.ResumeHint is { Length: > 0 }
             ? $"{prompt}\n\nA previous attempt at this task did not pass. Continue from the work " +

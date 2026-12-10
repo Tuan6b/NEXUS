@@ -242,6 +242,156 @@ public sealed class RetryLoopTests
         Assert.Contains(sink.Events.OfType<AgentStatusChangedEvent>(), e => e.AgentId == "auth-agent" && e.NewStatus == AgentLiveStatus.Idle);
     }
 
+    private sealed class RecordingCoordinator : ICoordinator
+    {
+        private readonly StubCoordinator _stub = new();
+        public List<SubTask> ContractCalls { get; } = [];
+
+        public Task<IReadOnlyList<SubTask>> DecomposeAsync(string instruction, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<SubTask>>(
+            [
+                new("booking", "do booking", ["src/booking/**"], ["auth"]), // dependent listed first
+                new("auth", "do auth", ["src/auth/**"], []),
+            ]);
+
+        public Task<ContractGenerationResult> GenerateContractAsync(SubTask subTask, CancellationToken ct)
+        {
+            ContractCalls.Add(subTask);
+            return _stub.GenerateContractAsync(subTask, ct);
+        }
+    }
+
+    [Fact]
+    public async Task Contracts_GeneratedDependenciesFirst_WithDependencyInterfaceInPrompt()
+    {
+        var coordinator = new RecordingCoordinator();
+        var sink = new RecordingSink();
+        var orchestrator = new NexusOrchestrator(coordinator, new FakeAdapter((t, _, _) => Task.FromResult(Ok(t))), sink);
+
+        await orchestrator.SubmitAsync("x", CancellationToken.None);
+        await sink.RunCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(["auth", "booking"], coordinator.ContractCalls.Select(c => c.ModuleName));
+        Assert.Equal("do auth", coordinator.ContractCalls[0].Instruction);
+        Assert.Contains("IAuthService.java", coordinator.ContractCalls[1].Instruction);
+        Assert.Contains("interface IAuthService", coordinator.ContractCalls[1].Instruction);
+    }
+
+    // ── FR-15: a dependent task's worktree gets its dependencies' finished code ──
+
+    [Fact]
+    public async Task DependentTask_SeesDependencyCode_ButOnlyOwnChangesCount()
+    {
+        var project = Directory.CreateTempSubdirectory("nexus-deps-").FullName;
+        try
+        {
+            static void Git(string dir, params string[] a)
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = dir, RedirectStandardError = true, RedirectStandardOutput = true };
+                foreach (var x in a) psi.ArgumentList.Add(x);
+                using var p = System.Diagnostics.Process.Start(psi)!;
+                p.WaitForExit();
+            }
+            Git(project, "init");
+            File.WriteAllText(Path.Combine(project, "pom.xml"), "<project/>");
+            Git(project, "add", ".");
+            Git(project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "init");
+
+            bool bookingSawAuth = false;
+            var adapter = new FakeAdapter((t, _, _) =>
+            {
+                if (t.TaskId == "booking")
+                    bookingSawAuth = File.Exists(Path.Combine(t.WorktreePath, "src", "auth", "Auth.java"));
+                var dir = Path.Combine(t.WorktreePath, "src", t.TaskId);
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, t.TaskId == "auth" ? "Auth.java" : "Booking.java"), "class X {}");
+                return Task.FromResult(Ok(t));
+            });
+            var sink = new RecordingSink();
+            var orchestrator = new NexusOrchestrator(new StubCoordinator(), adapter, sink,
+                new Nexus.Core.Git.ShadowRepo(Path.Combine(project, ".nexus")), project);
+
+            await orchestrator.SubmitAsync("x", CancellationToken.None);
+            var run = await sink.RunCompleted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.Empty(run.FailedModules);
+            Assert.True(bookingSawAuth);
+            var booking = orchestrator.GetTaskInfo("booking")!;
+            var changed = await Nexus.Core.Git.WorktreeScopeGuard.GetChangedFilesAsync(booking.WorktreePath, booking.BaselineHash!, CancellationToken.None);
+            Assert.Equal(["src/booking/Booking.java"], changed);
+        }
+        finally
+        {
+            foreach (var f in Directory.EnumerateFiles(project, "*", SearchOption.AllDirectories))
+                File.SetAttributes(f, FileAttributes.Normal); // git object files are read-only
+            Directory.Delete(project, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Restore_AfterDependencyMerge_KeepsUnfinishedWorkAsChanged()
+    {
+        var project = Directory.CreateTempSubdirectory("nexus-deps-restore-").FullName;
+        try
+        {
+            static void Git(string dir, params string[] a)
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = dir, RedirectStandardError = true, RedirectStandardOutput = true };
+                foreach (var x in a) psi.ArgumentList.Add(x);
+                using var p = System.Diagnostics.Process.Start(psi)!;
+                p.WaitForExit();
+            }
+            Git(project, "init");
+            File.WriteAllText(Path.Combine(project, "pom.xml"), "<project/>");
+            Git(project, "add", ".");
+            Git(project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "init");
+
+            // Run 1: auth finishes; booking writes half its work, then NEXUS "dies" (task stays Running).
+            var adapter1 = new FakeAdapter((t, _, _) =>
+            {
+                var dir = Path.Combine(t.WorktreePath, "src", t.TaskId);
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, t.TaskId == "auth" ? "Auth.java" : "Booking.java"), "class X {}");
+                return Task.FromResult(Ok(t));
+            });
+            var sink1 = new RecordingSink();
+            var o1 = new NexusOrchestrator(new StubCoordinator(), adapter1, sink1,
+                new Nexus.Core.Git.ShadowRepo(Path.Combine(project, ".nexus")), project);
+            await o1.SubmitAsync("x", CancellationToken.None);
+            await sink1.RunCompleted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            var contexts = sink1.Events.OfType<TaskContextSavedEvent>()
+                .GroupBy(e => e.Context.TaskId).ToDictionary(g => g.Key, g => g.Last().Context);
+            var runId = contexts["auth"].RunId;
+
+            // Run 2 (after restart): booking resumes; its unfinished file must still be "its change".
+            IReadOnlyList<string>? changedAtResume = null;
+            NexusOrchestrator o2 = null!;
+            var adapter2 = new FakeAdapter(async (t, _, ct) =>
+            {
+                var info = o2.GetTaskInfo(t.TaskId)!;
+                changedAtResume = await Nexus.Core.Git.WorktreeScopeGuard.GetChangedFilesAsync(info.WorktreePath, info.BaselineHash!, ct);
+                return Ok(t);
+            });
+            var sink2 = new RecordingSink();
+            o2 = new NexusOrchestrator(new StubCoordinator(), adapter2, sink2, settings: new NexusSettings { ProjectRoot = project });
+            var all = new[]
+            {
+                new TaskItem("auth", "a", TaskStatus.Done, 100, ["src/auth/**"], [], 0, runId),
+                new TaskItem("booking", "a", TaskStatus.Running, 40, ["src/booking/**"], ["auth"], 0, runId),
+            };
+            await o2.RestoreAsync(all, contexts, CancellationToken.None);
+            await sink2.RunCompleted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.Equal(["src/booking/Booking.java"], changedAtResume);
+        }
+        finally
+        {
+            foreach (var f in Directory.EnumerateFiles(project, "*", SearchOption.AllDirectories))
+                File.SetAttributes(f, FileAttributes.Normal);
+            Directory.Delete(project, recursive: true);
+        }
+    }
+
     private static void InterlockedMax(ref int target, int value)
     {
         int seen;

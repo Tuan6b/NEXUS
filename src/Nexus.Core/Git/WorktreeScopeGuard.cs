@@ -17,6 +17,22 @@ public static class WorktreeScopeGuard
         return (await GitAsync(worktreePath, ["rev-parse", "HEAD"], ct)).Trim();
     }
 
+    // FR-15: bring a finished dependency's commit into this worktree. Owned files are disjoint,
+    // so a conflict means the decomposition overlapped — abort and surface it.
+    public static async Task<string> MergeAsync(string worktreePath, string commit, string message, CancellationToken ct)
+    {
+        try
+        {
+            await GitWithIdentityAsync(worktreePath, ["merge", "--no-ff", "--no-edit", "-m", message, commit], ct);
+        }
+        catch (InvalidOperationException)
+        {
+            try { await GitAsync(worktreePath, ["merge", "--abort"], CancellationToken.None); } catch { /* nothing to abort */ }
+            throw;
+        }
+        return (await GitAsync(worktreePath, ["rev-parse", "HEAD"], ct)).Trim();
+    }
+
     // Returns the files the agent touched (committed or still pending) that fall outside ownsFiles.
     public static async Task<IReadOnlyList<string>> GetOutOfScopeFilesAsync(
         string worktreePath, string baselineHash, IReadOnlyList<string> ownsFiles, CancellationToken ct)

@@ -80,6 +80,32 @@ public sealed class WorkerVerifierTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ContractFiles_HaveNoBom() // javac: "illegal character: '﻿'"
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var (wt, _, testPath) = await SubmitAsync(cts.Token);
+        var bytes = await File.ReadAllBytesAsync(Path.Combine(wt, testPath));
+        Assert.False(bytes is [0xEF, 0xBB, 0xBF, ..]);
+        await cts.CancelAsync();
+    }
+
+    [Fact]
+    public async Task ProfileScopeLimit_RejectsFileInsideOwnsButOutsideProfile()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var (wt, baseline, testPath) = await SubmitAsync(cts.Token);
+        var file = "src/main/java/com/example/auth/Impl.java";
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(wt, file))!);
+        await File.WriteAllTextAsync(Path.Combine(wt, file), "class Impl {}");
+
+        var allowed = Ctx(wt, baseline, testPath) with { ScopeLimit = ["src/main/java/**"] };
+        var limited = Ctx(wt, baseline, testPath) with { ScopeLimit = ["src/test/**"] };
+
+        Assert.True((await WorkerVerifier.VerifyAsync(allowed, null, Gate(0), cts.Token)).Success);
+        Assert.Equal(FailureKind.ScopeViolation, (await WorkerVerifier.VerifyAsync(limited, null, Gate(0), cts.Token)).Kind);
+    }
+
+    [Fact]
     public async Task Order_TamperThenScopeThenGate()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));

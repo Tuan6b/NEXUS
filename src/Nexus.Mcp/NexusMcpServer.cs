@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 using Nexus.Core.Adapters;
 using Nexus.Core.Domain;
@@ -26,6 +27,8 @@ public sealed class NexusMcpServer : IAsyncDisposable
     public async Task StartAsync(IEventSink sink, IContractReader contractReader, WorkerReportBridge bridge, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder();
+        // Per-request info logs are noise for a desktop app; keep warnings and errors.
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.Services.AddSingleton(sink);
         builder.Services.AddSingleton(contractReader);
         builder.Services.AddSingleton(bridge);
@@ -137,8 +140,8 @@ public sealed class NexusTools(
     [Description("Signal that the agent has finished its task. NEXUS verifies with a scope check plus compile+test (FR-12/19/20) before accepting.")]
     public async Task<string> ReportDone(
         [Description("Task ID")] string task_id,
-        [Description("Path to the unified diff produced by the agent")] string diff_path,
-        CancellationToken ct)
+        CancellationToken ct,
+        [Description("Optional: path to a diff file; NEXUS diffs the worktree itself")] string? diff_path = null)
     {
         var context = bridge.GetContext(task_id);
         if (context is null)
@@ -169,9 +172,9 @@ public sealed class NexusTools(
     [Description("Signal that the agent has failed its task and provide the error log.")]
     public Task<string> ReportFailed(
         [Description("Task ID")] string task_id,
-        [Description("Error log or exception message")] string error_log,
-        [Description("Short human-readable failure reason")] string reason,
-        CancellationToken ct)
+        [Description("Short human-readable failure reason (use QUOTA for usage/rate limits)")] string reason,
+        CancellationToken ct,
+        [Description("Optional: error log or exception message")] string error_log = "")
     {
         var context = bridge.GetContext(task_id);
         if (context is null)

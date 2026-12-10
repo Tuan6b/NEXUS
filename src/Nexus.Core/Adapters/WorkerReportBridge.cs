@@ -8,12 +8,14 @@ namespace Nexus.Core.Adapters;
 // Complete(...) — which is what actually resolves RunAsync's result: real workers report
 // completion asynchronously over MCP, so the adapter cannot return a value synchronously.
 // ProtectedFiles: coordinator-generated files the agent must not modify (FR-21 test file).
+// ScopeLimit: the agent profile's scope.owns (FR-09) — empty = no extra limit.
 public sealed record TaskExecutionContext(
     string TaskId,
     string WorktreePath,
     string BaselineHash,
     IReadOnlyList<string> OwnsFiles,
-    IReadOnlyList<string>? ProtectedFiles = null);
+    IReadOnlyList<string>? ProtectedFiles = null,
+    IReadOnlyList<string>? ScopeLimit = null);
 
 // Bridges the MCP tool call thread (Nexus.Mcp, report_done/report_failed) back to the
 // orchestrator's adapter.RunAsync call (Nexus.Core) that is awaiting this task's outcome.

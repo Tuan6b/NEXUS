@@ -36,6 +36,7 @@ public sealed class NexusOrchestrator
         public int ModelIndex { get; set; }
         public CancellationTokenSource? AttemptCts { get; set; }
         public string? ResumeHint { get; set; } // first attempt after a NEXUS restart
+        public bool DepsPulled { get; set; }
     }
 
     private ICoordinator _coordinator;
@@ -44,6 +45,7 @@ public sealed class NexusOrchestrator
     private string? _projectRoot;
     private NexusSettings _settings;
     private readonly IEventSink _sink;
+    private readonly SemaphoreSlim _gitLock = new(1, 1); // dependency commits/merges touch shared worktrees
     private readonly WorkerReportBridge? _bridge;
     private readonly ConcurrentDictionary<string, TaskState> _tasks = new(StringComparer.Ordinal);
 
@@ -119,9 +121,15 @@ public sealed class NexusOrchestrator
             .ToList();
 
         // FR-03: generate Java interface + JUnit test for each module (UC-01 step 5).
-        foreach (var (s, state) in subTasks.Zip(states))
+        // Dependencies first, and a dependent's prompt carries their interfaces — generated
+        // in isolation, a dependent's test guesses the dependency's types and contradicts it.
+        var contracts = new Dictionary<string, ContractGenerationResult>(StringComparer.Ordinal);
+        foreach (var (s, state) in DependenciesFirst(subTasks.Zip(states).ToList()))
         {
-            var contract = await coordinator.GenerateContractAsync(s, ct);
+            var depContracts = s.DependsOn.Where(contracts.ContainsKey).Select(d => contracts[d]).ToList();
+            var contract = await coordinator.GenerateContractAsync(
+                depContracts.Count == 0 ? s : s with { Instruction = s.Instruction + DependencyContext(depContracts) }, ct);
+            contracts[s.ModuleName] = contract;
             state.InterfacePath = contract.InterfacePath;
             state.TestPath = contract.TestPath;
             if (run.Shadow is not null)
@@ -227,6 +235,15 @@ public sealed class NexusOrchestrator
         s.ResumeHint = null;
         try
         {
+            try
+            {
+                await PullDependenciesAsync(s, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return await EscalateAsync(s, $"could not bring in dependency code: {Truncate(ex.Message, 300)}", ct);
+            }
+
             while (true)
             {
                 var result = await RunAttemptAsync(s, hint, ct);
@@ -290,9 +307,10 @@ public sealed class NexusOrchestrator
         var worktreePath = WorktreePathOf(s);
         if (_bridge is not null && s.Baseline is not null)
             _bridge.Register(new TaskExecutionContext(id, worktreePath, s.Baseline, s.Item.OwnsFiles,
-                s.TestPath is null ? null : [s.TestPath]));
+                s.TestPath is null ? null : [s.TestPath], s.Run.Settings.ScopeLimit));
 
-        var agentTask = new AgentTask(id, s.Instruction, s.Item.OwnsFiles, worktreePath, hint, CurrentModel(s));
+        var agentTask = new AgentTask(id, s.Instruction, s.Item.OwnsFiles, worktreePath, hint, CurrentModel(s),
+            s.InterfacePath, s.TestPath);
 
         var agentId = AgentInfo.ForTask(id);
         await _sink.PublishCriticalAsync(new AgentRegisteredEvent(new AgentInfo(
@@ -439,6 +457,65 @@ public sealed class NexusOrchestrator
             CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
     }
 
+    private static IEnumerable<(SubTask Sub, TaskState State)> DependenciesFirst(List<(SubTask Sub, TaskState State)> items)
+    {
+        var known = items.Select(i => i.Sub.ModuleName).ToHashSet(StringComparer.Ordinal);
+        var done = new HashSet<string>(StringComparer.Ordinal);
+        while (done.Count < items.Count) // acyclic (FindCycle ran), so every pass emits ≥ 1
+            foreach (var i in items.Where(i => !done.Contains(i.Sub.ModuleName)
+                         && i.Sub.DependsOn.All(d => done.Contains(d) || !known.Contains(d))).ToList())
+            {
+                done.Add(i.Sub.ModuleName);
+                yield return i;
+            }
+    }
+
+    private static string DependencyContext(IEnumerable<ContractGenerationResult> deps) =>
+        "\n\nThis module depends on the modules below. Their interfaces already exist exactly as shown " +
+        "(an implementation class will exist too). Use these exact type names and signatures; in the test, " +
+        "depend on these interfaces — never assume a type is an interface or a class beyond what is shown:\n" +
+        string.Join("\n", deps.Select(d => $"--- {d.InterfacePath} ---\n{d.InterfaceCode}"));
+
+    // FR-15: a dependent task waits for its dependencies, so it must also SEE their code — its
+    // worktree was forked from project HEAD at submit time. Commit each finished dependency's
+    // work and merge it in, then move the scope baseline past the merge so those files don't
+    // count as this agent's changes. Approving the dependent still merges only its own files.
+    // ponytail: a dependency approved (worktree + branch removed) before the dependent starts
+    // is skipped — its code is in the project, but not in this older fork.
+    private async Task PullDependenciesAsync(TaskState s, CancellationToken ct)
+    {
+        if (s.DepsPulled || s.Item.DependsOn.Length == 0 || s.Run.Shadow is null || s.Baseline is null)
+            return;
+
+        var worktree = WorktreePathOf(s);
+        await _gitLock.WaitAsync(ct);
+        try
+        {
+            foreach (var dep in s.Item.DependsOn)
+            {
+                if (!_tasks.TryGetValue(dep, out var d) || !Directory.Exists(WorktreePathOf(d)))
+                {
+                    await _sink.PublishCriticalAsync(new ActivityEvent(
+                        $"Task '{s.Item.Id}': dependency '{dep}' has no worktree any more — not merged in."), ct);
+                    continue;
+                }
+                var depHead = await WorktreeScopeGuard.CommitBaselineAsync(WorktreePathOf(d), $"nexus: {dep} done", ct);
+                // The merge commit IS the new baseline. Never `add -A` here: after a restart the
+                // worktree may hold the agent's unfinished work, which must stay "changed".
+                s.Baseline = await WorktreeScopeGuard.MergeAsync(worktree, depHead, $"nexus: bring in {dep}", ct);
+            }
+            s.DepsPulled = true;
+        }
+        finally
+        {
+            _gitLock.Release();
+        }
+
+        await _sink.PublishCriticalAsync(new TaskContextSavedEvent(new TaskContextRecord(
+            s.Item.Id, s.Run.RunId, s.Instruction, s.Baseline, s.InterfacePath,
+            s.TestPath, s.Run.ProjectRoot, s.Run.BaseCommitHash)), ct);
+    }
+
     // §13 resume_hint: self-contained context for a one-shot respawn. NEXUS computes
     // work_done itself — workers have no shell, so they can't commit WIP checkpoints.
     private static async Task<string> BuildResumeHintAsync(TaskState s, AgentRunResult result, CancellationToken ct)
@@ -507,7 +584,8 @@ public sealed class NexusOrchestrator
                 $"Contract path escapes the worktree boundary: {relPath}");
 
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-        await File.WriteAllTextAsync(fullPath, content, System.Text.Encoding.UTF8, ct);
+        // No BOM: javac rejects U+FEFF at the top of a source file ("illegal character").
+        await File.WriteAllTextAsync(fullPath, content, ct);
     }
 
     private static string ToOsPath(string relativePath) =>

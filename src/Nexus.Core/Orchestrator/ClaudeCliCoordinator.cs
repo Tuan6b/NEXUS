@@ -76,6 +76,7 @@ public sealed class ClaudeCliCoordinator : ICoordinator
         "- The interface declares every public method for the instruction; each method has a one-line JavaDoc.\n" +
         "- The test file has one @Test per interface method verifying a meaningful postcondition.\n" +
         "- Both files must be syntactically valid Java 17.\n" +
+        "- test_path must be a NEW file that matches none of the Owns files: the agent edits owned files, the test is read-only.\n" +
         "- The interface file must NOT contain an implementation class.\n";
 
     public async Task<IReadOnlyList<SubTask>> DecomposeAsync(string instruction, CancellationToken ct)

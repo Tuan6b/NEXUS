@@ -103,6 +103,10 @@ public sealed class AppHost : IAsyncDisposable
         if (errors.Count == 0 && settings.WorkerAdapter is not ("auto" or "stub")
             && await SelectAdapterAsync(settings.WorkerAdapter, settings) is null)
             errors.Add($"Worker adapter '{settings.WorkerAdapter}' is not installed — install it under Agents first.");
+        if (errors.Count == 0)
+            errors.AddRange(AgentCatalog.Entries
+                .Select(e => AgentProfile.Load(AgentProfile.PathFor(_nexusDir, e.Id)).Error)
+                .OfType<string>());
         if (errors.Count == 0 && settings.CoordinatorAdapter is not ("auto" or "stub")
             && await SelectCoordinatorAsync(settings.CoordinatorAdapter, settings, null) is null)
             errors.Add($"Coordinator '{settings.CoordinatorAdapter}' is not installed — install it under Agents first.");
@@ -121,6 +125,17 @@ public sealed class AppHost : IAsyncDisposable
             ?? await SelectCoordinatorAsync("auto", s, projectRoot) ?? new StubCoordinator();
         var adapter = await SelectAdapterAsync(s.WorkerAdapter, s) ?? await SelectAdapterAsync("auto", s) ?? new StubAdapter(_pipeline);
         var shadow = new ShadowRepo(Path.Combine(projectRoot, ".nexus"));
+
+        // FR-09: the chosen worker's profile overrides model/fallbacks and limits scope.
+        var agentId = adapter switch { OpenCodeAdapter => "opencode", ClaudeCliWorkerAdapter => "claude", _ => null };
+        if (agentId is not null)
+        {
+            var path = AgentProfile.PathFor(_nexusDir, agentId);
+            var (profile, error) = AgentProfile.Load(path);
+            if (error is not null) Log($"Profile ignored — {error}");
+            else if (profile is not null) Log($"Profile loaded: {path}");
+            s = s.WithProfile(profile);
+        }
 
         _orchestrator.Reconfigure(coordinator, adapter, shadow, projectRoot, s);
         Log($"Config: coordinator={(coordinator is ClaudeCliCoordinator c ? c.Cli : "stub")}, " +

@@ -26,14 +26,34 @@ public sealed class QualityGate
     {
         var (compileExit, compileOut) = await _runner(worktreePath, ["compile"], ct);
         if (compileExit != 0)
-            return new QualityGateResult(false, $"mvn compile failed (exit {compileExit}):\n{compileOut}");
+            return new QualityGateResult(false, $"mvn compile failed (exit {compileExit}):\n{KeyLines(compileOut)}");
 
         var (testExit, testOut) = await _runner(worktreePath, ["test"], ct);
         if (testExit != 0)
-            return new QualityGateResult(false, $"mvn test failed (exit {testExit}):\n{testOut}");
+            return new QualityGateResult(false, $"mvn test failed (exit {testExit}):\n{KeyLines(testOut)}");
 
         return new QualityGateResult(true, testOut);
     }
+
+    // The useful part of a failed build is its [ERROR] lines (file:[line,col] message, failing
+    // test + assertion), not Maven's help-link tail — logs and resume hints get truncated, so
+    // keep only those. Full output is returned when nothing matched.
+    internal static string KeyLines(string output)
+    {
+        var lines = output.Split('\n').Select(l => l.TrimEnd('\r'))
+            .Where(l => (l.StartsWith("[ERROR]", StringComparison.Ordinal)
+                         || (l.Contains("Tests run:", StringComparison.Ordinal) && l.Contains("Fail", StringComparison.Ordinal)))
+                        && l.Trim() != "[ERROR]"
+                        && !Boilerplate.Any(b => l.Contains(b, StringComparison.Ordinal)))
+            .Distinct().ToList();
+        return lines.Count == 0 ? output : string.Join('\n', lines);
+    }
+
+    private static readonly string[] Boilerplate =
+    [
+        "-> [Help", "[Help 1]", "To see the full stack trace", "Re-run Maven", "For more information about the errors",
+        "After correcting the problems", "mvn <args> -rf", "Please refer to", "Failed to execute goal",
+    ];
 
     private static async Task<(int, string)> RunMvnAsync(string workDir, string[] args, CancellationToken ct)
     {

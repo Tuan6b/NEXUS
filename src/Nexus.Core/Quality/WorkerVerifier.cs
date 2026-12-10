@@ -21,7 +21,9 @@ public static class WorkerVerifier
             return new AgentRunResult(id, false, null, "",
                 $"modified coordinator-generated test file(s): {string.Join(", ", tampered)}", FailureKind.TestTampered);
 
-        var violations = changed.Where(f => !context.OwnsFiles.Any(p => GlobMatch.Matches(p, f))).ToList();
+        var limit = context.ScopeLimit ?? [];
+        var violations = changed.Where(f => !context.OwnsFiles.Any(p => GlobMatch.Matches(p, f))
+                                            || (limit.Count > 0 && !limit.Any(p => GlobMatch.Matches(p, f)))).ToList();
         if (violations.Count > 0)
             return new AgentRunResult(id, false, null, "",
                 $"scope violation — touched files outside owns_files: {string.Join(", ", violations)}", FailureKind.ScopeViolation);
