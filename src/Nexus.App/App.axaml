@@ -2,14 +2,255 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Nexus.App.App"
              xmlns:local="using:Nexus.App"
-             RequestedThemeVariant="Default">
-             <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
+             RequestedThemeVariant="Light">
+    <!-- Modernist design system: light only, one red accent, zero radius, strong 2px rules.
+         Tokens mirror the "NEXUS Modernist Design System" (tokens.json). Views use these keys, never raw hex. -->
 
     <Application.DataTemplates>
         <local:ViewLocator/>
     </Application.DataTemplates>
-  
+
+    <Application.Resources>
+        <!-- color tokens -->
+        <Color x:Key="Color.Bg">#F3F2F2</Color>
+        <Color x:Key="Color.Surface">#EAE9E9</Color>
+        <Color x:Key="Color.Text">#201E1D</Color>
+        <Color x:Key="Color.TextMuted">#6B6867</Color>
+        <Color x:Key="Color.Divider">#66201E1D</Color>
+        <Color x:Key="Color.Accent">#EC3013</Color>
+        <Color x:Key="Color.Accent600">#DD2B0F</Color>
+        <Color x:Key="Color.Accent700">#AE1800</Color>
+
+        <SolidColorBrush x:Key="Brush.Bg" Color="{StaticResource Color.Bg}"/>
+        <SolidColorBrush x:Key="Brush.Surface" Color="{StaticResource Color.Surface}"/>
+        <SolidColorBrush x:Key="Brush.Text" Color="{StaticResource Color.Text}"/>
+        <SolidColorBrush x:Key="Brush.TextMuted" Color="{StaticResource Color.TextMuted}"/>
+        <SolidColorBrush x:Key="Brush.Divider" Color="{StaticResource Color.Divider}"/>
+        <SolidColorBrush x:Key="Brush.Accent" Color="{StaticResource Color.Accent}"/>
+        <SolidColorBrush x:Key="Brush.Accent600" Color="{StaticResource Color.Accent600}"/>
+        <SolidColorBrush x:Key="Brush.Accent700" Color="{StaticResource Color.Accent700}"/>
+        <SolidColorBrush x:Key="Brush.Accent400" Color="#FF9783"/>
+        <SolidColorBrush x:Key="Brush.Neutral300" Color="#D7D3D3"/>
+        <SolidColorBrush x:Key="Brush.Neutral500" Color="#9B9797"/>
+        <SolidColorBrush x:Key="Brush.Neutral800" Color="#444141"/>
+        <SolidColorBrush x:Key="Brush.Neutral900" Color="#2D2B2B"/>
+        <SolidColorBrush x:Key="Brush.OnInkRule" Color="#40F3F2F2"/>
+        <SolidColorBrush x:Key="Brush.InkHover" Color="#12201E1D"/>
+        <SolidColorBrush x:Key="Brush.InkPressed" Color="#24201E1D"/>
+
+        <!-- type: Archivo 400/600/800 bundled in Assets/Fonts (SIL OFL 1.1, see OFL.txt);
+             the app default (Inter) only fills glyphs Archivo lacks -->
+        <FontFamily x:Key="Font.Body">avares://Nexus.App/Assets/Fonts#Archivo, $Default</FontFamily>
+        <FontFamily x:Key="Font.Mono">Cascadia Code, Consolas, monospace</FontFamily>
+
+        <!-- Fluent overrides: square corners everywhere, Modernist input colours -->
+        <CornerRadius x:Key="ControlCornerRadius">0</CornerRadius>
+        <CornerRadius x:Key="OverlayCornerRadius">0</CornerRadius>
+        <StaticResource x:Key="TextControlBackground" ResourceKey="Brush.Surface"/>
+        <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="Brush.Surface"/>
+        <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="Brush.Surface"/>
+        <StaticResource x:Key="TextControlBorderBrush" ResourceKey="Brush.Divider"/>
+        <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="Brush.Text"/>
+        <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="Brush.Accent"/>
+        <StaticResource x:Key="TextControlForeground" ResourceKey="Brush.Text"/>
+        <StaticResource x:Key="TextControlForegroundPointerOver" ResourceKey="Brush.Text"/>
+        <StaticResource x:Key="TextControlForegroundFocused" ResourceKey="Brush.Text"/>
+        <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="Brush.TextMuted"/>
+        <StaticResource x:Key="TextControlPlaceholderForegroundPointerOver" ResourceKey="Brush.TextMuted"/>
+        <StaticResource x:Key="TextControlPlaceholderForegroundFocused" ResourceKey="Brush.TextMuted"/>
+        <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+    </Application.Resources>
+
     <Application.Styles>
         <FluentTheme />
+
+        <Style Selector=":is(Window)">
+            <Setter Property="Background" Value="{StaticResource Brush.Bg}"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Text}"/>
+            <Setter Property="FontFamily" Value="{StaticResource Font.Body}"/>
+            <Setter Property="FontSize" Value="14"/>
+        </Style>
+
+        <!-- keyboard focus: 2px accent ring at 2px offset, never the default -->
+        <Style Selector="Button, TextBox, ListBoxItem">
+            <Setter Property="FocusAdorner">
+                <FocusAdornerTemplate>
+                    <Border BorderThickness="2" BorderBrush="{StaticResource Brush.Accent}" Margin="-4"/>
+                </FocusAdornerTemplate>
+            </Setter>
+        </Style>
+
+        <!-- text styles -->
+        <Style Selector="TextBlock.label">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="LetterSpacing" Value="0.9"/>
+        </Style>
+        <Style Selector="TextBlock.muted">
+            <Setter Property="Foreground" Value="{StaticResource Brush.TextMuted}"/>
+        </Style>
+        <Style Selector="TextBlock.note">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.TextMuted}"/>
+        </Style>
+        <Style Selector="TextBlock.mono">
+            <Setter Property="FontFamily" Value="{StaticResource Font.Mono}"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style Selector="TextBlock.display">
+            <Setter Property="FontSize" Value="40"/>
+            <Setter Property="FontWeight" Value="ExtraBold"/>
+            <Setter Property="LetterSpacing" Value="-0.8"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style Selector="TextBlock.numeral">
+            <Setter Property="FontSize" Value="72"/>
+            <Setter Property="FontWeight" Value="ExtraBold"/>
+            <Setter Property="LetterSpacing" Value="-3"/>
+        </Style>
+        <Style Selector="TextBlock.state">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="ExtraBold"/>
+        </Style>
+        <Style Selector="TextBlock.state.fail">
+            <Setter Property="Foreground" Value="{StaticResource Brush.Accent700}"/>
+        </Style>
+        <Style Selector="TextBlock.state.waiting">
+            <Setter Property="Foreground" Value="{StaticResource Brush.TextMuted}"/>
+        </Style>
+
+        <!-- ink fields: sidebar and log, light type on #201E1D -->
+        <Style Selector="Border.ink">
+            <Setter Property="Background" Value="{StaticResource Brush.Text}"/>
+            <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Bg}"/>
+        </Style>
+        <Style Selector="Border.ink TextBlock.muted, Border.ink TextBlock.note">
+            <Setter Property="Foreground" Value="{StaticResource Brush.Neutral500}"/>
+        </Style>
+
+        <!-- step strip: done = ink text, active = ink block with a red bar, waiting = muted -->
+        <Style Selector="Border.stage">
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.Text}"/>
+            <Setter Property="BorderThickness" Value="0,0,2,0"/>
+            <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.TextMuted}"/>
+        </Style>
+        <Style Selector="Border.stage.last">
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <Style Selector="Border.stage.done">
+            <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Text}"/>
+        </Style>
+        <Style Selector="Border.stage.active">
+            <Setter Property="Background" Value="{StaticResource Brush.Text}"/>
+            <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.Bg}"/>
+        </Style>
+
+        <!-- flat lists: rows separated by rules, selection = surface fill -->
+        <Style Selector="ListBox.flat">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+        </Style>
+        <Style Selector="ListBox.flat ListBoxItem">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="MinHeight" Value="0"/>
+        </Style>
+        <Style Selector="ListBox.rows ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource Brush.InkHover}"/>
+        </Style>
+        <Style Selector="ListBox.rows ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource Brush.Surface}"/>
+        </Style>
+        <Style Selector="ListBox.rows ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource Brush.Surface}"/>
+        </Style>
+        <Style Selector="ListBox.runs ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="{StaticResource Brush.Bg}"/>
+        </Style>
+        <Style Selector="ListBox.runs ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource Brush.Neutral900}"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Bg}"/>
+        </Style>
+        <Style Selector="ListBox.runs ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource Brush.Neutral800}"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Bg}"/>
+        </Style>
+
+        <!-- buttons: flush-left labels, 800 weight, square -->
+        <Style Selector="Button">
+            <Setter Property="FontWeight" Value="ExtraBold"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="14,8"/>
+        </Style>
+        <Style Selector="Button:disabled">
+            <Setter Property="Opacity" Value="0.45"/>
+        </Style>
+
+        <Style Selector="Button.primary /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource Brush.Accent}"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Bg}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource Brush.Accent600}"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Bg}"/>
+        </Style>
+        <Style Selector="Button.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource Brush.Accent700}"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Bg}"/>
+        </Style>
+        <Style Selector="Button.primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource Brush.Accent}"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Bg}"/>
+        </Style>
+
+        <Style Selector="Button.secondary /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Text}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.Divider}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="Button.secondary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource Brush.InkHover}"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Text}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.Divider}"/>
+        </Style>
+        <Style Selector="Button.secondary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource Brush.InkPressed}"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Text}"/>
+        </Style>
+
+        <Style Selector="Button.ghost /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Accent700}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <Style Selector="Button.ghost:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource Brush.InkHover}"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.Accent700}"/>
+        </Style>
+
+        <Style Selector="TextBox">
+            <Setter Property="CaretBrush" Value="{StaticResource Brush.Accent}"/>
+            <Setter Property="SelectionBrush" Value="{StaticResource Brush.Accent}"/>
+            <Setter Property="MinHeight" Value="36"/>
+        </Style>
+
+        <!-- progress: square 6px bar, accent while running, grey otherwise -->
+        <Style Selector="ProgressBar">
+            <Setter Property="Foreground" Value="{StaticResource Brush.Accent}"/>
+            <Setter Property="Background" Value="{StaticResource Brush.Neutral300}"/>
+            <Setter Property="MinHeight" Value="6"/>
+            <Setter Property="Height" Value="6"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="CornerRadius" Value="0"/>
+        </Style>
+        <Style Selector="ProgressBar:horizontal">
+            <Setter Property="MinWidth" Value="0"/>
+        </Style>
+        <Style Selector="ProgressBar.idle">
+            <Setter Property="Foreground" Value="{StaticResource Brush.Neutral500}"/>
+        </Style>
     </Application.Styles>
 </Application>

@@ -13,12 +13,17 @@ public partial class AgentStatusViewModel : ObservableObject
     partial void OnLiveStatusChanged(AgentLiveStatus value) =>
         OnPropertyChanged(nameof(DotColor));
 
+    // Modernist, on the ink sidebar: states differ by lightness, not hue — ground / neutral-600 / accent.
+    private static readonly IBrush Light = new SolidColorBrush(Color.Parse("#F3F2F2"));
+    private static readonly IBrush Neutral = new SolidColorBrush(Color.Parse("#7D7979"));
+    private static readonly IBrush Accent = new SolidColorBrush(Color.Parse("#EC3013"));
+
     public IBrush DotColor => LiveStatus switch
     {
-        AgentLiveStatus.Alive => Brushes.LightGreen,
-        AgentLiveStatus.Idle => Brushes.Yellow,
-        AgentLiveStatus.Disconnected => Brushes.OrangeRed,
-        _ => Brushes.Gray
+        AgentLiveStatus.Alive => Light,
+        AgentLiveStatus.Idle => Neutral,
+        AgentLiveStatus.Disconnected => Accent,
+        _ => Neutral
     };
 
     public static AgentStatusViewModel FromDomain(AgentInfo info) =>

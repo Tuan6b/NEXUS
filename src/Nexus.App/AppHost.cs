@@ -40,6 +40,10 @@ public sealed class AppHost : IAsyncDisposable
     public event Action<string, int, string>? TaskProgressUpdated;
     public event Action<AgentInfo>? AgentRegistered;
     public event Action<IEnumerable<TaskItem>>? TasksRestored;
+    // (runId, instruction, startedAt) — live runs and runs restored at startup
+    public event Action<string, string, DateTimeOffset>? RunStarted;
+    // (module, method, signature) — module is the task id
+    public event Action<string, string, string>? ContractPublished;
 
     public AppHost()
     {
@@ -81,7 +85,16 @@ public sealed class AppHost : IAsyncDisposable
         _orchestrator = new NexusOrchestrator(_coordinator, adapter, _pipeline, _shadowRepo, _projectRoot, _bridge);
 
         // Crash recovery: reload open tasks from SQLite.
+        // Read run titles and contracts here, before the consumer loop owns the connection.
         var openTasks = (await _taskRepo.LoadOpenTasksAsync()).ToList();
+        foreach (var runId in openTasks.Select(t => t.RunId).Where(id => id.Length > 0).Distinct())
+        {
+            var meta = await _runMetaRepo.GetByIdAsync(runId);
+            if (meta is not null) RunStarted?.Invoke(meta.RunId, meta.Instruction, meta.StartedAt);
+        }
+        foreach (var t in openTasks)
+            foreach (var c in await _contractRepo.GetByModuleAsync(t.Id))
+                ContractPublished?.Invoke(c.Module, c.Method, c.Signature);
         if (openTasks.Count > 0)
             TasksRestored?.Invoke(openTasks);
 
@@ -180,11 +193,14 @@ public sealed class AppHost : IAsyncDisposable
             case ContractPublishedEvent e:
                 await _contractRepo.UpsertAsync(new Nexus.Core.Domain.Contract(
                     e.Module, e.Method, e.Signature, "Stub"));
+                ContractPublished?.Invoke(e.Module, e.Method, e.Signature);
                 break;
 
             case RunStartedEvent e:
+                var startedAt = DateTimeOffset.UtcNow;
                 await _runMetaRepo.InsertAsync(new Nexus.State.Repositories.RunMeta(
-                    e.RunId, e.Instruction, e.Modules, DateTimeOffset.UtcNow, e.BaseCommitHash, null));
+                    e.RunId, e.Instruction, e.Modules, startedAt, e.BaseCommitHash, null));
+                RunStarted?.Invoke(e.RunId, e.Instruction, startedAt);
                 break;
 
             case RunCompletedEvent e:
