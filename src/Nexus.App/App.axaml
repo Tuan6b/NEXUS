@@ -38,8 +38,9 @@
         <SolidColorBrush x:Key="Brush.InkHover" Color="#12201E1D"/>
         <SolidColorBrush x:Key="Brush.InkPressed" Color="#24201E1D"/>
 
-        <!-- type: Archivo when installed, else the app default (Inter) -->
-        <FontFamily x:Key="Font.Body">Archivo, $Default</FontFamily>
+        <!-- type: Archivo 400/600/800 bundled in Assets/Fonts (SIL OFL 1.1, see OFL.txt);
+             the app default (Inter) only fills glyphs Archivo lacks -->
+        <FontFamily x:Key="Font.Body">avares://Nexus.App/Assets/Fonts#Archivo, $Default</FontFamily>
         <FontFamily x:Key="Font.Mono">Cascadia Code, Consolas, monospace</FontFamily>
 
         <!-- Fluent overrides: square corners everywhere, Modernist input colours -->
