@@ -3,197 +3,291 @@
         xmlns:vm="using:Nexus.App.ViewModels"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="700"
+        mc:Ignorable="d" d:DesignWidth="1440" d:DesignHeight="900"
         x:Class="Nexus.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Icon="/Assets/avalonia-logo.ico"
         Title="NEXUS — Multi-Agent Orchestrator"
-        MinWidth="900" MinHeight="600">
+        Width="1440" Height="900" MinWidth="1200" MinHeight="700">
 
-    <!-- Modernist layout: regions split by strong 2px rules, equal-width board columns, flush-left everything. -->
-    <DockPanel>
+    <!-- Run view (Modernist): ink sidebar + ink log frame a light work area;
+         the run's steps as a ruled strip, its subtasks as rows, the selected one in detail. -->
+    <Grid ColumnDefinitions="240,*,360" RowDefinitions="*,168">
 
-        <!-- Region 1: Task Input bar (nav) -->
-        <Border DockPanel.Dock="Top" Padding="16,12"
-                BorderThickness="0,0,0,2" BorderBrush="{StaticResource Brush.Divider}">
+        <!-- ═══ Sidebar: brand, new run, runs, agents ═══ -->
+        <Border Grid.RowSpan="2" Classes="ink">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Left" Text="NEXUS" Classes="brand"
-                           VerticalAlignment="Center" Margin="0,0,24,0"/>
-                <Button DockPanel.Dock="Right" Content="Submit" Classes="primary"
-                        Command="{Binding SubmitCommand}" MinWidth="120" Margin="8,0,0,0"/>
-                <TextBox Text="{Binding TaskInput}"
-                         PlaceholderText="Describe the task to decompose and run..."
-                         VerticalAlignment="Center"/>
+                <Border DockPanel.Dock="Top" Height="80" Padding="24,0"
+                        BorderThickness="0,0,0,2" BorderBrush="{StaticResource Brush.OnInkRule}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="12">
+                        <Rectangle Width="18" Height="18" Fill="{StaticResource Brush.Accent}"/>
+                        <TextBlock Text="NEXUS" FontSize="26" FontWeight="ExtraBold" LetterSpacing="-0.5"/>
+                    </StackPanel>
+                </Border>
+
+                <Button DockPanel.Dock="Top" Classes="primary" Content="New run  +"
+                        Command="{Binding NewRunCommand}" HorizontalAlignment="Stretch"
+                        Height="42" Margin="24,20"/>
+
+                <!-- agents, pinned to the bottom -->
+                <Border DockPanel.Dock="Bottom" Padding="24,14,24,18"
+                        BorderThickness="0,2,0,0" BorderBrush="{StaticResource Brush.OnInkRule}">
+                    <StackPanel>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Agents.Count}"
+                                       FontSize="32" FontWeight="ExtraBold"/>
+                            <TextBlock Text="AGENTS" Classes="label muted" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <TextBlock Text="No agents yet" Classes="note" Margin="0,4,0,0"
+                                   IsVisible="{Binding !Agents.Count}"/>
+                        <ItemsControl ItemsSource="{Binding Agents}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:AgentStatusViewModel">
+                                    <DockPanel Margin="0,6">
+                                        <Rectangle DockPanel.Dock="Left" Width="8" Height="8" Margin="0,0,10,0"
+                                                   Fill="{Binding DotColor}" VerticalAlignment="Center"/>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding LastSeen}" Classes="note"
+                                                   VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding AgentId}" FontSize="13" FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock DockPanel.Dock="Top" Text="RUNS" Classes="label muted" Margin="24,0,24,8"/>
+                <TextBlock DockPanel.Dock="Top" Text="No runs yet" Classes="note" Margin="24,0"
+                           IsVisible="{Binding !HasRuns}"/>
+                <ListBox Classes="flat runs" ItemsSource="{Binding Runs}" SelectedItem="{Binding SelectedRun}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:RunViewModel">
+                            <Border Padding="24,12" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Brush.OnInkRule}">
+                                <StackPanel Spacing="4">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding State}" Classes="note"/>
+                                        <TextBlock Text="{Binding ShortId}" Classes="mono note"/>
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
             </DockPanel>
         </Border>
 
-        <!-- Region 4: Activity log (bottom, UC-03 step 3 / FR-32) -->
-        <Border DockPanel.Dock="Bottom" Height="160"
-                BorderThickness="0,2,0,0" BorderBrush="{StaticResource Brush.Divider}">
-            <DockPanel Margin="16,12,16,8">
+        <!-- ═══ Main: composer or run header, step strip, subtasks ═══ -->
+        <DockPanel Grid.Column="1" Margin="32,28,32,24">
+
+            <!-- composer: the idle hero, and every new run -->
+            <StackPanel DockPanel.Dock="Top" Spacing="14" Margin="0,0,0,28" IsVisible="{Binding IsComposing}">
+                <TextBlock Text="NEW RUN" Classes="label muted"/>
+                <TextBlock Text="What should the agents build?" Classes="display"/>
+                <DockPanel Margin="0,6,0,0">
+                    <Button DockPanel.Dock="Right" Classes="primary" Content="Run task  →"
+                            Command="{Binding SubmitCommand}" Height="52" MinWidth="180" FontSize="16"
+                            Margin="12,0,0,0"/>
+                    <TextBox Text="{Binding TaskInput}" Height="52" FontSize="16" Padding="16,0"
+                             VerticalContentAlignment="Center"
+                             PlaceholderText="Describe the task to decompose and run..."/>
+                </DockPanel>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Classes="ghost" Content="Back to run"
+                            Command="{Binding CancelNewRunCommand}" IsVisible="{Binding HasRuns}"/>
+                    <TextBlock Classes="note" VerticalAlignment="Center"
+                               Text="The coordinator splits it into subtasks with contracts, then agents build each one in its own worktree."/>
+                </DockPanel>
+                <TextBlock Text="Planning: decomposing the task and writing contracts…" FontWeight="SemiBold"
+                           Foreground="{StaticResource Brush.Accent700}" IsVisible="{Binding IsSubmitting}"/>
+            </StackPanel>
+
+            <!-- run header -->
+            <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,24" IsVisible="{Binding ShowRun}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="RUN" Classes="label muted"/>
+                    <TextBlock Text="{Binding SelectedRun.ShortId}" Classes="label muted"/>
+                    <TextBlock Text="· STARTED" Classes="label muted"/>
+                    <TextBlock Text="{Binding SelectedRun.StartedAt}" Classes="label muted"/>
+                </StackPanel>
+                <TextBlock Text="{Binding SelectedRun.Title}" Classes="display" MaxLines="2"
+                           TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+
+            <!-- step strip -->
+            <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Brush.Text}" BorderThickness="2"
+                    Margin="0,0,0,24">
+                <ItemsControl ItemsSource="{Binding Stages}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:StageViewModel">
+                            <Border Classes="stage" Classes.done="{Binding IsDone}"
+                                    Classes.active="{Binding IsActive}" Classes.last="{Binding IsLast}">
+                                <DockPanel>
+                                    <Rectangle DockPanel.Dock="Top" Height="4" Fill="{StaticResource Brush.Accent}"
+                                               IsVisible="{Binding IsActive}"/>
+                                    <StackPanel Margin="16,12,16,14" Spacing="6">
+                                        <TextBlock Text="{Binding Index}" Classes="label"/>
+                                        <TextBlock Text="{Binding Name}" FontSize="18" FontWeight="ExtraBold"/>
+                                        <TextBlock Text="{Binding Note}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Border>
+
+            <!-- subtasks table -->
+            <DockPanel IsVisible="{Binding ShowRun}">
+                <Border DockPanel.Dock="Top" BorderThickness="0,0,0,2" BorderBrush="{StaticResource Brush.Text}"
+                        Padding="0,0,0,10">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding RunSummary}" Classes="label muted"/>
+                        <TextBlock Text="SUBTASKS" Classes="label"/>
+                    </DockPanel>
+                </Border>
+                <Border DockPanel.Dock="Top" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Brush.Divider}"
+                        Padding="12,10">
+                    <Grid ColumnDefinitions="1.1*,1.3*,150,100">
+                        <TextBlock Text="SUBTASK" Classes="label muted"/>
+                        <TextBlock Grid.Column="1" Text="OWNS FILES" Classes="label muted" Margin="16,0,0,0"/>
+                        <TextBlock Grid.Column="2" Text="PROGRESS" Classes="label muted" Margin="16,0,0,0"/>
+                        <TextBlock Grid.Column="3" Text="STATE" Classes="label muted" Margin="16,0,0,0"/>
+                    </Grid>
+                </Border>
+                <ListBox Classes="flat rows" ItemsSource="{Binding SelectedRun.Tasks}"
+                         SelectedItem="{Binding SelectedTask}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:TaskCardViewModel">
+                            <Border Padding="12,12" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Brush.Divider}">
+                                <Grid ColumnDefinitions="1.1*,1.3*,150,100">
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding TaskId}" FontWeight="ExtraBold" FontSize="14"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding DepsText}" Classes="note" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding FilesText}" Classes="mono muted"
+                                               Margin="16,0,0,0" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                    <DockPanel Grid.Column="2" Margin="16,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding ProgressText}" Width="44"
+                                                   Margin="10,0,0,0" FontWeight="ExtraBold" TextAlignment="Right"/>
+                                        <ProgressBar Value="{Binding ProgressPercent}" Maximum="100"
+                                                     Classes.idle="{Binding !IsRunning}" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <TextBlock Grid.Column="3" Text="{Binding StateLabel}" Classes="state"
+                                               Classes.fail="{Binding IsFailed}" Classes.waiting="{Binding IsWaiting}"
+                                               Margin="16,0,0,0" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </DockPanel>
+
+        <!-- ═══ Detail: the selected subtask ═══ -->
+        <Border Grid.Column="2" BorderThickness="2,0,0,0" BorderBrush="{StaticResource Brush.Text}" Padding="24,28">
+            <Panel>
+                <StackPanel Spacing="8" IsVisible="{Binding SelectedTask, Converter={x:Static ObjectConverters.IsNull}}">
+                    <TextBlock Text="DETAIL" Classes="label muted"/>
+                    <TextBlock Classes="note" TextWrapping="Wrap"
+                               Text="Select a subtask to see its files, contracts and review actions."/>
+                </StackPanel>
+
+                <DockPanel x:DataType="vm:TaskCardViewModel" DataContext="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).SelectedTask}"
+                           IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).SelectedTask, Converter={x:Static ObjectConverters.IsNotNull}}">
+
+                    <!-- UC-07 review actions, pinned to the bottom -->
+                    <StackPanel DockPanel.Dock="Bottom" Spacing="10">
+                        <TextBlock Text="Merged into the project repo." FontWeight="SemiBold"
+                                   IsVisible="{Binding Merged}"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsReviewable}">
+                            <Button Classes="primary" Content="Approve + merge" Height="42"
+                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ApproveCommand}"
+                                    CommandParameter="{Binding TaskId}"/>
+                            <Button Classes="secondary" Content="Reject" Height="42"
+                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RejectCommand}"
+                                    CommandParameter="{Binding TaskId}"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Spacing="20">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="SELECTED SUBTASK" Classes="label muted"/>
+                            <TextBlock Text="{Binding TaskId}" FontSize="22" FontWeight="ExtraBold"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding RetryText}" Classes="note"/>
+                        </StackPanel>
+
+                        <Border BorderThickness="0,0,0,2" BorderBrush="{StaticResource Brush.Text}" Padding="0,0,0,12">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding StateLabel}" Classes="state"
+                                           Classes.fail="{Binding IsFailed}" Classes.waiting="{Binding IsWaiting}"
+                                           VerticalAlignment="Bottom" Margin="0,0,0,10"/>
+                                <TextBlock Text="{Binding ProgressText}" Classes="numeral"/>
+                            </DockPanel>
+                        </Border>
+
+                        <TextBlock Text="{Binding StatusNote}" TextWrapping="Wrap" FontSize="13"
+                                   IsVisible="{Binding StatusNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="OWNS FILES" Classes="label"/>
+                            <ItemsControl ItemsSource="{Binding OwnsFiles}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <TextBlock Text="{Binding}" Classes="mono" Margin="0,2"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <StackPanel>
+                            <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource Brush.Divider}" Padding="0,0,0,6">
+                                <TextBlock Text="CONTRACTS" Classes="label"/>
+                            </Border>
+                            <TextBlock Text="None published yet" Classes="note" Margin="0,8,0,0"
+                                       IsVisible="{Binding !Contracts.Count}"/>
+                            <ItemsControl ItemsSource="{Binding Contracts}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ContractRow">
+                                        <Border Padding="0,8" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Brush.Divider}">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="{Binding Method}" FontSize="12" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding Signature}" Classes="mono" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </DockPanel>
+            </Panel>
+        </Border>
+
+        <!-- ═══ Activity log (FR-32), ink ═══ -->
+        <Border Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Classes="ink">
+            <DockPanel Margin="32,14,32,12">
                 <TextBlock DockPanel.Dock="Top" Text="ACTIVITY LOG" Classes="label muted" Margin="0,0,0,8"/>
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <ItemsControl ItemsSource="{Binding ActivityLog}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="x:String">
-                                <TextBlock Text="{Binding}" FontSize="11"
-                                           FontFamily="{StaticResource Font.Mono}" Margin="0,1"/>
+                                <TextBlock Text="{Binding}" Classes="mono" Margin="0,2"
+                                           Foreground="{StaticResource Brush.Neutral300}"/>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </ScrollViewer>
             </DockPanel>
         </Border>
-
-        <!-- Region 3: Agent status panel (right) -->
-        <Border DockPanel.Dock="Right" Width="220" Padding="16,12"
-                BorderThickness="2,0,0,0" BorderBrush="{StaticResource Brush.Divider}">
-            <DockPanel>
-                <Border DockPanel.Dock="Top" Classes="column-head">
-                    <DockPanel>
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding Agents.Count}" Classes="label muted"/>
-                        <TextBlock Text="AGENTS" Classes="label"/>
-                    </DockPanel>
-                </Border>
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <ItemsControl ItemsSource="{Binding Agents}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:AgentStatusViewModel">
-                                <Border Padding="0,8" BorderThickness="0,0,0,1"
-                                        BorderBrush="{StaticResource Brush.Divider}">
-                                    <DockPanel>
-                                        <Ellipse DockPanel.Dock="Left" Width="8" Height="8"
-                                                 Margin="0,0,8,0" VerticalAlignment="Center"
-                                                 Fill="{Binding DotColor}"/>
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding LastSeen}"
-                                                   Classes="note" VerticalAlignment="Center"/>
-                                        <TextBlock Text="{Binding AgentId}" FontSize="13"
-                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                    </DockPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-            </DockPanel>
-        </Border>
-
-        <!-- Region 2: Task board (kanban) — four equal cells split by 2px rules -->
-        <Grid ColumnDefinitions="*,*,*,*">
-
-            <!-- Pending -->
-            <DockPanel Grid.Column="0" Margin="16,12">
-                <Border DockPanel.Dock="Top" Classes="column-head">
-                    <DockPanel>
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding PendingTasks.Count}" Classes="label muted"/>
-                        <TextBlock Text="PENDING" Classes="label"/>
-                    </DockPanel>
-                </Border>
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <ItemsControl ItemsSource="{Binding PendingTasks}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:TaskCardViewModel">
-                                <Border Classes="card">
-                                    <StackPanel Spacing="4">
-                                        <TextBlock Text="{Binding TaskId}" Classes="title"/>
-                                        <TextBlock Text="Waiting" Classes="note"/>
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-            </DockPanel>
-
-            <!-- Running -->
-            <Border Grid.Column="1" BorderThickness="2,0,0,0" BorderBrush="{StaticResource Brush.Divider}">
-                <DockPanel Margin="16,12">
-                    <Border DockPanel.Dock="Top" Classes="column-head">
-                        <DockPanel>
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding RunningTasks.Count}" Classes="label muted"/>
-                            <TextBlock Text="RUNNING" Classes="label"/>
-                        </DockPanel>
-                    </Border>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <ItemsControl ItemsSource="{Binding RunningTasks}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:TaskCardViewModel">
-                                    <Border Classes="card">
-                                        <StackPanel Spacing="6">
-                                            <TextBlock Text="{Binding TaskId}" Classes="title"/>
-                                            <ProgressBar Value="{Binding ProgressPercent}" Maximum="100"/>
-                                            <TextBlock Text="{Binding StatusNote}" Classes="note"
-                                                       TextWrapping="Wrap"/>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                </DockPanel>
-            </Border>
-
-            <!-- Done -->
-            <Border Grid.Column="2" BorderThickness="2,0,0,0" BorderBrush="{StaticResource Brush.Divider}">
-                <DockPanel Margin="16,12">
-                    <Border DockPanel.Dock="Top" Classes="column-head">
-                        <DockPanel>
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding DoneTasks.Count}" Classes="label muted"/>
-                            <TextBlock Text="DONE" Classes="label"/>
-                        </DockPanel>
-                    </Border>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <ItemsControl ItemsSource="{Binding DoneTasks}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:TaskCardViewModel">
-                                    <Border Classes="card">
-                                        <StackPanel Spacing="4">
-                                            <TextBlock Text="{Binding TaskId}" Classes="title"/>
-                                            <TextBlock Text="Done" Classes="note"/>
-                                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Spacing="4">
-                                                <Button Content="Approve" Classes="primary small"
-                                                        Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).ApproveCommand}"
-                                                        CommandParameter="{Binding TaskId}"/>
-                                                <Button Content="Reject" Classes="secondary small"
-                                                        Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).RejectCommand}"
-                                                        CommandParameter="{Binding TaskId}"/>
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                </DockPanel>
-            </Border>
-
-            <!-- Failed -->
-            <Border Grid.Column="3" BorderThickness="2,0,0,0" BorderBrush="{StaticResource Brush.Divider}">
-                <DockPanel Margin="16,12">
-                    <Border DockPanel.Dock="Top" Classes="column-head">
-                        <DockPanel>
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding FailedTasks.Count}" Classes="label muted"/>
-                            <TextBlock Text="FAILED" Classes="label"/>
-                        </DockPanel>
-                    </Border>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <ItemsControl ItemsSource="{Binding FailedTasks}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:TaskCardViewModel">
-                                    <Border Classes="card">
-                                        <StackPanel Spacing="4">
-                                            <TextBlock Text="{Binding TaskId}" Classes="title"/>
-                                            <TextBlock Text="Failed" Classes="fail"/>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                </DockPanel>
-            </Border>
-
-        </Grid>
-    </DockPanel>
-
+    </Grid>
 </Window>

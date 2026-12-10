@@ -20,6 +20,18 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var vm = new MainWindowViewModel();
+#if DEBUG
+            // NEXUS_UI_DEMO=1: sample run for UI work; =idle: the empty screen.
+            // No host, no CLIs, nothing touches disk.
+            var demo = Environment.GetEnvironmentVariable("NEXUS_UI_DEMO");
+            if (demo is "1" or "idle")
+            {
+                desktop.MainWindow = new MainWindow { DataContext = vm };
+                if (demo == "1") vm.LoadDemo();
+                base.OnFrameworkInitializationCompleted();
+                return;
+            }
+#endif
             _host = new AppHost();
             vm.SetHost(_host);
 
