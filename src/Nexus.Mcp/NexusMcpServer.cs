@@ -4,13 +4,16 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 using Nexus.Core.Adapters;
+using Nexus.Core.Chat;
 using Nexus.Core.Domain;
 using Nexus.Core.Git;
+using Nexus.Core.Guard;
 using Nexus.Core.Pipeline;
 using Nexus.Core.Quality;
 
@@ -24,7 +27,8 @@ public sealed class NexusMcpServer : IAsyncDisposable
     private WebApplication? _app;
     public int Port { get; private set; }
 
-    public async Task StartAsync(IEventSink sink, IContractReader contractReader, WorkerReportBridge bridge, CancellationToken ct)
+    public async Task StartAsync(IEventSink sink, IContractReader contractReader, WorkerReportBridge bridge, CancellationToken ct,
+        PermissionBroker? permissions = null, ToolGuard? guard = null)
     {
         var builder = WebApplication.CreateBuilder();
         // Per-request info logs are noise for a desktop app; keep warnings and errors.
@@ -33,6 +37,8 @@ public sealed class NexusMcpServer : IAsyncDisposable
         builder.Services.AddSingleton(contractReader);
         builder.Services.AddSingleton(bridge);
         builder.Services.AddSingleton(new QualityGate());
+        builder.Services.AddSingleton(permissions ?? new PermissionBroker());
+        builder.Services.AddHttpContextAccessor();
         builder.Services.AddMcpServer()
             .WithHttpTransport()
             .WithTools<NexusTools>();
@@ -41,6 +47,14 @@ public sealed class NexusMcpServer : IAsyncDisposable
 
         _app = builder.Build();
         _app.MapMcp();
+        // Every tool call of every agent, before it runs. See ToolGuard.
+        if (guard is not null)
+            _app.MapPost("/guard", async (HttpContext http) =>
+            {
+                using var call = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: http.RequestAborted);
+                var answer = await guard.AnswerAsync(http.Request.Headers["X-Nexus-Guard"].ToString(), call.RootElement, http.RequestAborted);
+                return Results.Content(answer, "application/json");
+            });
 
         await _app.StartAsync(ct);
 
@@ -48,7 +62,10 @@ public sealed class NexusMcpServer : IAsyncDisposable
         var feature = server.Features.Get<IServerAddressesFeature>();
         var address = feature?.Addresses.FirstOrDefault() ?? "http://127.0.0.1:0";
         Port = new Uri(address).Port;
+        if (guard is not null) guard.Address = Url;
     }
+
+    public string Url => $"http://127.0.0.1:{Port}";
 
     public string McpConfigJson =>
         $"{{\"mcpServers\":{{\"nexus\":{{\"type\":\"http\",\"url\":\"http://127.0.0.1:{Port}\"}}}}}}";
@@ -61,12 +78,30 @@ public sealed class NexusMcpServer : IAsyncDisposable
     }
 }
 
-// All 7 MCP tool implementations. Each maps directly to an event on the pipeline.
+// The MCP tools: 8 for workers, 1 for chat sessions. Each maps directly to an event on the pipeline.
 // Tools are stateless; IEventSink is injected per-request from DI.
 [McpServerToolType]
 public sealed class NexusTools(
-    IEventSink sink, IContractReader contractReader, WorkerReportBridge bridge, QualityGate qualityGate)
+    IEventSink sink, IContractReader contractReader, WorkerReportBridge bridge, QualityGate qualityGate,
+    PermissionBroker permissions, IHttpContextAccessor http)
 {
+    // Chat sessions only: Claude Code calls this (--permission-prompt-tool) when it needs a yes.
+    // The header says which session is asking. The reply format is Claude Code's.
+    [McpServerTool(Name = "approve")]
+    [Description("Ask the developer whether a tool may run.")]
+    public async Task<string> Approve(
+        [Description("Tool that wants to run")] string tool_name,
+        [Description("Its input")] JsonElement input,
+        CancellationToken ct,
+        [Description("Tool call id")] string? tool_use_id = null)
+    {
+        var session = http.HttpContext?.Request.Headers["X-Nexus-Session"].ToString() ?? "";
+        var allowed = await permissions.AskAsync(session, tool_name, ChatStreamParser.Describe(input), ct);
+        return allowed
+            ? JsonSerializer.Serialize(new { behavior = "allow", updatedInput = input })
+            : JsonSerializer.Serialize(new { behavior = "deny", message = "The developer did not allow this." });
+    }
+
     [McpServerTool(Name = "register")]
     [Description("Register a worker agent with NEXUS at startup.")]
     public async Task<string> Register(
@@ -146,6 +181,8 @@ public sealed class NexusTools(
         var context = bridge.GetContext(task_id);
         if (context is null)
             return JsonSerializer.Serialize(new { status = "error", reason = "unknown task_id" });
+        if (Roles.Get(context.Role).Reports)
+            return JsonSerializer.Serialize(new { status = "error", reason = "your job is a report: call report_findings instead" });
 
         // Verification can outlast the 90s heartbeat window (mvn) — tell the watchdog.
         bridge.BeginVerify(task_id);
@@ -166,6 +203,32 @@ public sealed class NexusTools(
         return result.Success
             ? "ok"
             : JsonSerializer.Serialize(new { status = "rejected", reason = result.Kind.ToString(), log = result.Error });
+    }
+
+    [McpServerTool(Name = "report_findings")]
+    [Description("Finish a task whose result is a report: research, a review, or problems found while testing.")]
+    public async Task<string> ReportFindings(
+        [Description("Task ID")] string task_id,
+        [Description("True only if something must be fixed")] bool problems,
+        [Description("The report, in Markdown")] string report,
+        CancellationToken ct)
+    {
+        var context = bridge.GetContext(task_id);
+        if (context is null)
+            return JsonSerializer.Serialize(new { status = "error", reason = "unknown task_id" });
+        var role = Roles.Get(context.Role);
+        if (!role.Reports && !(role.Checks && problems))
+            return JsonSerializer.Serialize(new { status = "error", reason = "call report_done instead" });
+        if (string.IsNullOrWhiteSpace(report))
+            return JsonSerializer.Serialize(new { status = "error", reason = "the report is empty" });
+
+        var result = new AgentRunResult(task_id, true, null, "", null, Report: report.Trim(), Problems: problems && role.Checks);
+        // It has no tool to change a file; this is the check that it really did not.
+        if (role.Reports && context.BaselineHash.Length > 0
+            && await WorktreeScopeGuard.GetChangedFilesAsync(context.WorktreePath, context.BaselineHash, ct) is { Count: > 0 } changed)
+            result = new AgentRunResult(task_id, false, null, "", $"changed files although it may only report: {string.Join(", ", changed)}", FailureKind.ScopeViolation);
+        bridge.Complete(task_id, result);
+        return result.Success ? "ok" : JsonSerializer.Serialize(new { status = "rejected", reason = result.Error });
     }
 
     [McpServerTool(Name = "report_failed")]

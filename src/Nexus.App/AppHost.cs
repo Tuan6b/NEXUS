@@ -2,10 +2,13 @@ using Microsoft.Data.Sqlite;
 using Nexus.Core.Adapters;
 using Nexus.Core.Domain;
 using Nexus.Core.Git;
+using Nexus.Core.Guard;
 using Nexus.Core.History;
 using Nexus.Core.Orchestrator;
 using Nexus.Core.Pipeline;
+using Nexus.Core.Providers;
 using Nexus.Core.Settings;
+using Nexus.Core.Workspace;
 using Nexus.Mcp;
 using Nexus.State;
 using Nexus.State.Repositories;
@@ -13,9 +16,12 @@ using TaskStatus = Nexus.Core.Domain.TaskStatus;
 
 namespace Nexus.App;
 
+// Approving now would skip a check that found something or has not finished.
+public sealed class ChecksOpenException(string message) : Exception(message);
+
 // Wires the pipeline, repositories, orchestrator, and UI notification callbacks.
 // The single consumer loop here is the ONLY writer to SQLite.
-public sealed class AppHost : IAsyncDisposable
+public sealed partial class AppHost : IAsyncDisposable
 {
     private readonly EventPipeline _pipeline;
     private readonly SqliteConnection _db;
@@ -24,15 +30,18 @@ public sealed class AppHost : IAsyncDisposable
     private readonly ContractRepository _contractRepo;
     private readonly RunMetaRepository _runMetaRepo;
     private readonly TaskContextRepository _contextRepo;
+    private readonly GuardRepository _guardRepo;
     // FR-30: live agent rows, refreshed by heartbeat/progress. Written only by the consumer
     // loop; concurrent because the UI's task-detail view reads it.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, AgentInfo> _agents = new(StringComparer.Ordinal);
     private readonly string _nexusDir;
     private readonly WorkerReportBridge _bridge = new();
+    private readonly ToolGuard _guard;
     private NexusMcpServer? _mcpServer;
     private HeartbeatWatchdog? _watchdog;
     private NexusOrchestrator _orchestrator = null!;
-    private NexusSettings _settings = new();
+    private NexusSettings _current = new();
+    private NexusSettings _settings { get => _current; set { _current = value; s_connected = value.Providers; _guard.Enabled = value.Guard; } }
     private readonly CancellationTokenSource _cts = new();
     private Task? _consumerTask;
     private Task? _watchdogTask;
@@ -40,12 +49,8 @@ public sealed class AppHost : IAsyncDisposable
     public event Action<TaskItem>? TaskCreated;
     public event Action<string, TaskStatus>? TaskStatusChanged;
     public event Action<string, int, string>? TaskProgressUpdated;
+    public event Action<string, string>? TaskReported;
     public event Action<AgentInfo>? AgentRegistered;
-    public event Action<IEnumerable<TaskItem>>? TasksRestored;
-    // (runId, instruction, startedAt) — live runs and runs restored at startup
-    public event Action<string, string, DateTimeOffset>? RunStarted;
-    // (module, method, signature) — module is the task id
-    public event Action<string, string, string>? ContractPublished;
     public event Action<string>? ActivityLogged;
 
     private string SettingsPath => Path.Combine(_nexusDir, "settings.json");
@@ -63,7 +68,12 @@ public sealed class AppHost : IAsyncDisposable
         _contractRepo = new ContractRepository(_db);
         _runMetaRepo = new RunMetaRepository(_db);
         _contextRepo = new TaskContextRepository(_db);
+        _workspace = new WorkspaceRepository(_db);
+        _guardRepo = new GuardRepository(_db);
         _pipeline = new EventPipeline();
+        _guard = new ToolGuard(Permissions, Path.Combine(_nexusDir, "guard"));
+        _guard.Noticed += n => _ = _pipeline.PublishCriticalAsync(new GuardNoticeEvent(n)).AsTask();
+        _guard.Alive += owner => _watchdog?.RecordHeartbeat(owner);
         _pipeline.RegisterHandler(HandleEventAsync);
     }
 
@@ -71,39 +81,29 @@ public sealed class AppHost : IAsyncDisposable
     {
         // Start MCP server before spawning any workers — workers need the port.
         _mcpServer = new NexusMcpServer();
-        await _mcpServer.StartAsync(_pipeline, _contractRepo, _bridge, _cts.Token);
+        await _mcpServer.StartAsync(_pipeline, _contractRepo, _bridge, _cts.Token, Permissions, _guard);
+        Permissions.IsAllowed = IsAlwaysAllowed;
 
         _settings = NexusSettings.Load(SettingsPath);
         _orchestrator = new NexusOrchestrator(new StubCoordinator(), new StubAdapter(_pipeline), _pipeline, bridge: _bridge);
         await ApplySettingsAsync(_settings);
 
-        // FR-45 / NFR-R2 crash recovery: show unfinished and awaiting-review tasks, then let
-        // the orchestrator resume the unfinished ones from their saved context.
+        // FR-45 / NFR-R2 crash recovery: hand the UI everything that was saved, then let the
+        // orchestrator resume unfinished tasks from their saved context. Read here, before the
+        // consumer loop owns the connection.
         var allTasks = (await _taskRepo.LoadAllAsync()).ToList();
-        var shown = allTasks.Where(t => t.Status is TaskStatus.Pending or TaskStatus.Running
-            or TaskStatus.Orphaned or TaskStatus.Done).ToList();
-        // Run titles and contracts are read here, before the consumer loop owns the connection.
-        foreach (var runId in shown.Select(t => t.RunId).Where(id => id.Length > 0).Distinct())
-            if (await _runMetaRepo.GetByIdAsync(runId) is { } meta)
-                RunStarted?.Invoke(meta.RunId, meta.Instruction, meta.StartedAt);
-        foreach (var t in shown)
-            foreach (var c in await _contractRepo.GetByModuleAsync(t.Id))
-                ContractPublished?.Invoke(c.Module, c.Method, c.Signature);
-        if (shown.Count > 0)
-            TasksRestored?.Invoke(shown);
+        await LoadWorkspaceAsync(allTasks);
 
         _consumerTask = _pipeline.RunConsumerLoopAsync(_cts.Token);
 
         var contexts = (await _contextRepo.LoadAllAsync()).ToDictionary(c => c.TaskId, StringComparer.Ordinal);
-        await _orchestrator.RestoreAsync(allTasks, contexts, _cts.Token);
+        await _orchestrator.RestoreAsync(allTasks, contexts, _cts.Token, t => WorkerAsync(t.AgentId, t.Model, "", _settings),
+            root => _saved.FirstOrDefault(s => s.WorkDir == root) is { } s ? EnvironmentOf(s) : null);
 
         // FR-23: heartbeat watchdog — reports silent tasks to the orchestrator (UC-06).
-        _watchdog = new HeartbeatWatchdog(() => _taskRepo.LoadOpenTasksAsync(), _orchestrator.HandleHeartbeatLostAsync);
+        _watchdog = new HeartbeatWatchdog(() => ReadAsync(db => new TaskRepository(db).LoadOpenTasksAsync()), _orchestrator.HandleHeartbeatLostAsync);
         _watchdogTask = _watchdog.RunAsync(_cts.Token);
     }
-
-    public Task SubmitTaskAsync(string instruction) =>
-        _orchestrator.SubmitAsync(instruction, _cts.Token);
 
     // ── UC-09 Configure settings ───────────────────────────────────────────────
 
@@ -113,14 +113,16 @@ public sealed class AppHost : IAsyncDisposable
         var errors = settings.Validate().ToList();
         if (errors.Count == 0 && settings.WorkerAdapter is not ("auto" or "stub")
             && await SelectAdapterAsync(settings.WorkerAdapter, settings) is null)
-            errors.Add($"Worker adapter '{settings.WorkerAdapter}' is not installed — install it under Agents first.");
+            errors.Add(AgentRef.ProviderOf(settings.WorkerAdapter) is null
+                ? $"Worker '{settings.WorkerAdapter}' is not installed. Install it under Coding agents first."
+                : "API workers run through OpenCode. Install it under Coding agents first.");
         if (errors.Count == 0)
             errors.AddRange(AgentCatalog.Entries
                 .Select(e => AgentProfile.Load(AgentProfile.PathFor(_nexusDir, e.Id)).Error)
                 .OfType<string>());
         if (errors.Count == 0 && settings.CoordinatorAdapter is not ("auto" or "stub")
             && await SelectCoordinatorAsync(settings.CoordinatorAdapter, settings, null) is null)
-            errors.Add($"Coordinator '{settings.CoordinatorAdapter}' is not installed — install it under Agents first.");
+            errors.Add($"Coordinator '{settings.CoordinatorAdapter}' is not installed — install it under Coding agents first.");
         if (errors.Count > 0) return errors;
 
         await settings.SaveAsync(SettingsPath);
@@ -161,23 +163,40 @@ public sealed class AppHost : IAsyncDisposable
     // null when unusable. Model comes per attempt from settings (AgentTask.Model).
     private async Task<IAgentAdapter?> SelectAdapterAsync(string choice, NexusSettings s)
     {
-        IAgentAdapter OpenCode() => new OpenCodeAdapter(_bridge, _mcpServer!.Port);
-        IAgentAdapter Claude() => new ClaudeCliWorkerAdapter(_bridge, _mcpServer!.McpConfigJson);
+        IAgentAdapter OpenCode() => new OpenCodeAdapter(_bridge, _mcpServer!.Port, guard: _guard);
+        IAgentAdapter Claude() => new ClaudeCliWorkerAdapter(_bridge, _mcpServer!.McpConfigJson, guard: _guard);
         return choice switch
         {
             "opencode" => await UsableAsync("opencode", s) ? OpenCode() : null,
             "claude" => await UsableAsync("claude", s) ? Claude() : null,
             "stub" => new StubAdapter(_pipeline),
+            _ when AgentRef.ProviderOf(choice) is { } id => ProviderOf(s, id) is { } p && await UsableAsync("opencode", s)
+                ? new OpenCodeAdapter(_bridge, _mcpServer!.Port, null, p, p.Secrets(Secrets), _guard) : null,
             _ => await UsableAsync("opencode", s) ? OpenCode()
                : await UsableAsync("claude", s) ? Claude()
                : new StubAdapter(_pipeline),
         };
     }
 
-    // FR-36 coordinator. "auto": Claude Code (best decomposition, §4.1) → OpenCode → stub.
-    private static async Task<ICoordinator?> SelectCoordinatorAsync(string choice, NexusSettings s, string? projectRoot)
+    // One agent with one model, with the fallbacks and limits of its profile. null = not usable now.
+    private async Task<Worker?> WorkerAsync(string agent, string? model, string goodFor, NexusSettings s)
     {
-        ICoordinator Cli(string cli) => new ClaudeCliCoordinator(s.CoordinatorModel, cli: cli, workingDirectory: projectRoot);
+        if (await SelectAdapterAsync(agent, s) is not { } adapter) return null;
+        var p = AgentRef.ProviderOf(agent) is null ? AgentProfile.Load(AgentProfile.PathFor(_nexusDir, agent)).Profile : null;
+        return new Worker(adapter, model ?? p?.Model, goodFor, p?.FallbackModels, p?.Scope?.Owns);
+    }
+
+    public Func<Task<bool>> ClaudeSignedIn { get; set; } = AgentCatalog.IsClaudeSignedInAsync;
+
+    // For a role set to Auto. null = NEXUS knows none of the models that can be used now.
+    public async Task<(string Agent, string Model)?> BestModelAsync(NexusSettings s) => BestModel.Pick(
+        await UsableAsync("claude", s) && await ClaudeSignedIn(),
+        await UsableAsync("opencode", s) ? s.Providers : []);
+
+    // FR-36 coordinator. "auto": Claude Code (best decomposition, §4.1) → OpenCode → stub.
+    private async Task<ICoordinator?> SelectCoordinatorAsync(string choice, NexusSettings s, string? projectRoot)
+    {
+        ICoordinator Cli(string cli) => new ClaudeCliCoordinator(s.CoordinatorModel, cli: cli, workingDirectory: projectRoot, guard: _guard);
         return choice switch
         {
             "claude" => await UsableAsync("claude", s) ? Cli("claude") : null,
@@ -222,47 +241,50 @@ public sealed class AppHost : IAsyncDisposable
         _orchestrator.GetTaskInfo(taskId)
         ?? throw new InvalidOperationException($"Task '{taskId}' is not known to this session (NEXUS restarted?).");
 
+    // The consumer loop owns _db. Everyone else reads on a connection of their own: one
+    // SqliteConnection is not safe to use from two threads. WAL lets them run side by side.
+    private static async Task<T> ReadAsync<T>(Func<SqliteConnection, Task<T>> query)
+    {
+        using var db = DatabaseInitializer.CreateConnection(DatabaseInitializer.GetDbPath());
+        return await query(db);
+    }
+
     private async Task RequireStatusAsync(string taskId, TaskStatus expected)
     {
-        var task = await _taskRepo.GetByIdAsync(taskId)
+        var task = await ReadAsync(db => new TaskRepository(db).GetByIdAsync(taskId))
             ?? throw new InvalidOperationException($"No such task: {taskId}");
         if (task.Status != expected)
             throw new InvalidOperationException($"Task '{taskId}' is {task.Status}, expected {expected}.");
     }
 
-    // UC-03 Alt 1a: everything known about one task (the UI appends its activity-log lines).
-    public async Task<string> GetTaskDetailsAsync(string taskId)
+    // UC-03 Alt 1a: what the Plan tab shows about one task.
+    public async Task<TaskDetails> GetTaskDetailsAsync(string taskId)
     {
-        var task = await _taskRepo.GetByIdAsync(taskId)
-            ?? throw new InvalidOperationException($"No such task: {taskId}");
         var info = _orchestrator.GetTaskInfo(taskId);
-        var instruction = (await _contextRepo.LoadAllAsync()).FirstOrDefault(c => c.TaskId == taskId)?.Instruction;
-        var agent = _agents.TryGetValue(AgentInfo.ForTask(taskId), out var a)
-            ? $"{a.Id} ({a.AdapterType}) {a.Live}, last seen {a.LastSeen.ToLocalTime():HH:mm:ss}"
-            : "(none this session)";
-        return $"""
-            Task:        {task.Id}
-            Status:      {task.Status}   progress {task.ProgressPercent}%   retries {task.RetryCount}
-            Agent:       {agent}
-            Run:         {task.RunId}
-            Owns:        {string.Join(", ", task.OwnsFiles)}
-            Depends on:  {(task.DependsOn.Length == 0 ? "-" : string.Join(", ", task.DependsOn))}
-            Contract:    {(info is null ? "-" : string.Join(", ", info.ContractFiles))}
-            Worktree:    {info?.WorktreePath ?? "-"}
-
-            Instruction:
-            {instruction ?? "(not saved)"}
-            """;
+        var instruction = (await ReadAsync(db => new TaskContextRepository(db).LoadAllAsync())).FirstOrDefault(c => c.TaskId == taskId)?.Instruction ?? "";
+        var contract = "";
+        foreach (var f in info?.ContractFiles ?? [])
+        {
+            var path = Path.Combine(info!.WorktreePath, f);
+            if (File.Exists(path)) contract += $"// {f}\n{(await File.ReadAllTextAsync(path)).Trim()}\n\n";
+        }
+        return new TaskDetails(instruction, info?.WorktreePath ?? "", contract.Trim());
     }
 
-    // UC-07 steps 1-2: summary (changed files) + unified diff of the agent's work.
-    public async Task<string> GetTaskDiffAsync(string taskId)
+    // UC-07 steps 1-2: the files an agent changed, without the diffs themselves.
+    public async Task<IReadOnlyList<ChangedFile>> GetTaskFilesAsync(string taskId)
     {
         var info = RequireInfo(taskId);
-        if (info.BaselineHash is null) return "(no worktree for this task)";
-        var files = await WorktreeScopeGuard.GetChangedFilesAsync(info.WorktreePath, info.BaselineHash, _cts.Token);
-        var diff = await WorktreeScopeGuard.GetDiffAsync(info.WorktreePath, info.BaselineHash, null, _cts.Token);
-        return $"{files.Count} file(s) changed:\n  {string.Join("\n  ", files)}\n\n{diff}";
+        if (info.BaselineHash is null) return [];
+        var files = await SessionGit.ChangesAsync(info.WorktreePath, info.BaselineHash, _cts.Token);
+        // Contract files are committed before the agent starts, so they are not in this list.
+        return files.Where(f => f.Path != "opencode.json").ToList();
+    }
+
+    public Task<IReadOnlyList<DiffLine>> GetTaskFileDiffAsync(string taskId, string file)
+    {
+        var info = RequireInfo(taskId);
+        return SessionGit.DiffAsync(info.WorktreePath, info.BaselineHash, file, _cts.Token);
     }
 
     // UC-08 [Xem diff cả 2]
@@ -280,9 +302,11 @@ public sealed class AppHost : IAsyncDisposable
 
     // UC-07 Approve → FR-29 guard → FR-28 copy + 1 commit. Throws DevEditConflictException
     // under MergeResolution.Guard so the UI can offer the UC-08 choices.
-    public async Task<MergeOutcome> ApproveTaskAsync(string taskId, MergeResolution resolution = MergeResolution.Guard)
+    // Throws ChecksOpenException while a check of the run has not passed, unless the user insists.
+    public async Task<MergeOutcome> ApproveTaskAsync(string taskId, MergeResolution resolution = MergeResolution.Guard, bool despiteChecks = false)
     {
         await RequireStatusAsync(taskId, TaskStatus.Done);
+        await RequireChecksAsync(taskId, despiteChecks);
         var info = RequireInfo(taskId);
         if (info.ProjectRoot is null) throw new InvalidOperationException("No project root configured.");
 
@@ -290,6 +314,7 @@ public sealed class AppHost : IAsyncDisposable
             info.ProjectRoot, info.WorktreePath, info.OwnsFiles, info.BaseCommitHash,
             $"nexus: merge {taskId}", _cts.Token, info.ContractFiles, resolution);
 
+        _orchestrator.Close(taskId, approved: true);
         await _pipeline.PublishCriticalAsync(new TaskStatusChangedEvent(taskId, TaskStatus.Merged), _cts.Token);
         if (info.Shadow is not null) await info.Shadow.RemoveWorktreeAsync(taskId, _cts.Token);
         return outcome;
@@ -300,6 +325,7 @@ public sealed class AppHost : IAsyncDisposable
     {
         await RequireStatusAsync(taskId, TaskStatus.Done);
         var info = RequireInfo(taskId);
+        _orchestrator.Close(taskId, approved: false);
         await _pipeline.PublishCriticalAsync(new TaskStatusChangedEvent(taskId, TaskStatus.Rejected), _cts.Token);
         if (info.Shadow is not null) await info.Shadow.RemoveWorktreeAsync(taskId, _cts.Token);
     }
@@ -311,6 +337,33 @@ public sealed class AppHost : IAsyncDisposable
         await _orchestrator.RequestFixAsync(taskId, feedback, _cts.Token);
     }
 
+    private async Task RequireChecksAsync(string taskId, bool despiteChecks)
+    {
+        var all = (await ReadAsync(db => new TaskRepository(db).LoadAllAsync())).ToList();
+        var task = all.First(t => t.Id == taskId);
+        var run = all.Where(t => t.RunId == task.RunId && t.Id != taskId).ToList();
+        if (task.Role == Roles.Tester)
+        {
+            // Its tests use the agents' code; alone they would not even compile.
+            if (run.Any(t => t is { Role: Roles.Builder, Status: TaskStatus.Done }))
+                throw new InvalidOperationException("Approve the subtasks first. These tests need their code.");
+            return;
+        }
+        if (despiteChecks) return;
+        var open = run.Where(t => Roles.Get(t.Role).Checks && t.Status is not (TaskStatus.Passed or TaskStatus.Done or TaskStatus.Merged or TaskStatus.Rejected)).ToList();
+        if (open.Count > 0)
+            throw new ChecksOpenException(string.Join("\n", open.Select(t => Roles.Get(t.Role).Name + t.Status switch
+            {
+                TaskStatus.Flagged => " found problems.", TaskStatus.Failed or TaskStatus.Escalated => " could not finish.", _ => " is not finished yet.",
+            })));
+    }
+
+    // A check found problems: hand them to the agents whose files it names.
+    public Task<IReadOnlyList<string>> SendFindingsAsync(string checkId) => _orchestrator.SendFindingsAsync(checkId, _cts.Token);
+    public Task RerunCheckAsync(string checkId) => _orchestrator.RerunCheckAsync(checkId, _cts.Token);
+
+    public Task<IReadOnlyList<GuardNotice>> GuardLogAsync() => ReadAsync(db => new GuardRepository(db).LatestAsync(100));
+
     private void Log(string message) => ActivityLogged?.Invoke(message);
 
     private static string Tail(string text, int max) =>
@@ -321,6 +374,11 @@ public sealed class AppHost : IAsyncDisposable
         // This is the ONLY place that writes to SQLite
         switch (evt)
         {
+            case ProjectSavedEvent e: await _workspace.SaveProjectAsync(e.Project); break;
+            case ProjectRemovedEvent e: await _workspace.RemoveProjectAsync(e.Path); break;
+            case SessionSavedEvent e: await _workspace.SaveSessionAsync(e.Session); break;
+            case MessageSavedEvent e: await _workspace.SaveMessageAsync(e.Message); break;
+
             case TaskContextSavedEvent e:
                 await _contextRepo.UpsertAsync(e.Context);
                 break;
@@ -343,6 +401,19 @@ public sealed class AppHost : IAsyncDisposable
                     if (e.NewStatus is TaskStatus.Merged or TaskStatus.Rejected)
                         await ExportRunHistoryAsync(existing.RunId);
                 }
+                break;
+
+            case TaskReportEvent e:
+                if (await _taskRepo.GetByIdAsync(e.TaskId) is { } reported)
+                {
+                    await _taskRepo.UpsertAsync(reported with { Report = e.Report });
+                    TaskReported?.Invoke(e.TaskId, e.Report);
+                }
+                break;
+
+            case GuardNoticeEvent e:
+                await _guardRepo.SaveAsync(e.Notice);
+                await NoteGuardAsync(e.Notice);
                 break;
 
             case TaskRetryingEvent e:
@@ -386,14 +457,11 @@ public sealed class AppHost : IAsyncDisposable
             case ContractPublishedEvent e:
                 await _contractRepo.UpsertAsync(new Nexus.Core.Domain.Contract(
                     e.Module, e.Method, e.Signature, "Stub"));
-                ContractPublished?.Invoke(e.Module, e.Method, e.Signature);
                 break;
 
             case RunStartedEvent e:
-                var startedAt = DateTimeOffset.UtcNow;
                 await _runMetaRepo.InsertAsync(new Nexus.State.Repositories.RunMeta(
-                    e.RunId, e.Instruction, e.Modules, startedAt, e.BaseCommitHash, null));
-                RunStarted?.Invoke(e.RunId, e.Instruction, startedAt);
+                    e.RunId, e.Instruction, e.Modules, DateTimeOffset.UtcNow, e.BaseCommitHash, null));
                 break;
 
             case RunCompletedEvent e:
@@ -417,6 +485,19 @@ public sealed class AppHost : IAsyncDisposable
                 await TouchAgentAsync(e.TaskId);
                 break;
         }
+    }
+
+    // The log has everything. The conversation gets one line per agent and reason, or a stubborn
+    // agent would fill it; what the user answered themself needs no line.
+    private readonly HashSet<string> _noted = new(StringComparer.Ordinal);
+    private async Task NoteGuardAsync(GuardNotice n)
+    {
+        Log($"[Guard] '{n.Owner}' {n.Outcome}: it {n.Reason}. {n.Tool} {Tail(n.Detail, 300)}");
+        if (n.Outcome != "blocked" || !_noted.Add($"{n.Owner}|{n.Reason}") || await _guardRepo.SessionOfAsync(n.Owner) is not { } session) return;
+        var who = n.Owner == session ? AgentName(n.Agent) : $"{AgentName(n.Agent)} ({n.Owner})";
+        var m = ChatMessage.New(session, "note", "Guard", $"The guard stopped {who}: it {n.Reason}.\n{n.Tool} {Tail(n.Detail, 300)}");
+        await _workspace.SaveMessageAsync(m); // written here, not through the pipeline: this is its consumer
+        MessageChanged?.Invoke(m);
     }
 
     // FR-30: a heartbeat or progress report refreshes the task's agent last_seen (ALIVE).

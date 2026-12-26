@@ -14,8 +14,8 @@ public sealed class TaskRepository
     public async Task UpsertAsync(TaskItem task)
     {
         await _conn.ExecuteAsync("""
-            INSERT INTO Tasks (Id, AgentId, Status, ProgressPercent, OwnsFiles, DependsOn, RetryCount, RunId)
-            VALUES (@Id, @AgentId, @Status, @ProgressPercent, @OwnsFiles, @DependsOn, @RetryCount, @RunId)
+            INSERT INTO Tasks (Id, AgentId, Status, ProgressPercent, OwnsFiles, DependsOn, RetryCount, RunId, Role, Model, Report)
+            VALUES (@Id, @AgentId, @Status, @ProgressPercent, @OwnsFiles, @DependsOn, @RetryCount, @RunId, @Role, @Model, @Report)
             ON CONFLICT(Id) DO UPDATE SET
                 AgentId = excluded.AgentId,
                 Status = excluded.Status,
@@ -23,7 +23,10 @@ public sealed class TaskRepository
                 OwnsFiles = excluded.OwnsFiles,
                 DependsOn = excluded.DependsOn,
                 RetryCount = excluded.RetryCount,
-                RunId = excluded.RunId
+                RunId = excluded.RunId,
+                Role = excluded.Role,
+                Model = excluded.Model,
+                Report = excluded.Report
             """,
             new
             {
@@ -34,7 +37,10 @@ public sealed class TaskRepository
                 OwnsFiles = string.Join("|", task.OwnsFiles),
                 DependsOn = string.Join("|", task.DependsOn),
                 task.RetryCount,
-                task.RunId
+                task.RunId,
+                task.Role,
+                task.Model,
+                task.Report
             });
     }
 
@@ -61,13 +67,16 @@ public sealed class TaskRepository
 
     private static TaskItem MapRow(TaskRow r) => new(
         r.Id,
-        r.AgentId,
+        r.AgentId == "claude-cli-worker" ? "claude" : r.AgentId, // its name before teams
         Enum.Parse<TaskStatus>(r.Status),
         r.ProgressPercent,
         r.OwnsFiles.Length > 0 ? r.OwnsFiles.Split('|') : Array.Empty<string>(),
         r.DependsOn.Length > 0 ? r.DependsOn.Split('|') : Array.Empty<string>(),
         r.RetryCount,
-        r.RunId);
+        r.RunId,
+        r.Role,
+        r.Model,
+        r.Report);
 
     private sealed class TaskRow
     {
@@ -79,5 +88,8 @@ public sealed class TaskRepository
         public string DependsOn { get; set; } = "";
         public int RetryCount { get; set; }
         public string RunId { get; set; } = "";
+        public string Role { get; set; } = "builder";
+        public string? Model { get; set; }
+        public string Report { get; set; } = "";
     }
 }

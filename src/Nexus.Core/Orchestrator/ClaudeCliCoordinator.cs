@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using Nexus.Core.Domain;
+using Nexus.Core.Guard;
 
 namespace Nexus.Core.Orchestrator;
 
@@ -21,9 +23,21 @@ public sealed class ClaudeCliCoordinator : ICoordinator
         "Schema: {\"subtasks\":[{\"module\":\"<kebab-name>\",\"instruction\":\"<coding task>\",\"owns_files\":[\"<glob>\"],\"depends_on\":[\"<module>\"]}]}. " +
         "Rules: module names are unique lowercase kebab-case; owns_files are non-overlapping globs " +
         "relative to the repo root; depends_on lists only module names defined in this same response; " +
-        "no circular dependencies. A single subtask with empty depends_on is correct when the work fits one agent.";
+        "no circular dependencies. A single subtask with empty depends_on is correct when the work fits one agent. " +
+        "Each agent sees only its own instruction, not the user's request, so put in everything it needs.";
+
+    // Without Maven there is no interface or test written ahead of the agents: the plan itself says how the parts fit.
+    private const string AnyProject =
+        " Look at the project first and build on what is there. Split the work into 2 to 5 subtasks when it can be split. " +
+        "Add to every subtask \"interface\": what the others can rely on, in exact terms and at most 80 words: file paths, exported names " +
+        "with parameters and results, element ids, events, data formats. The agents work at the same time in separate copies and know each " +
+        "other only through these, so every name one subtask uses from another must be in that other's interface. " +
+        "owns_files must cover every file a subtask creates or changes, the entry page and configuration included: an agent that touches any other file is rejected. " +
+        "Let one subtask own the entry point and depend on the parts it loads. " +
+        "Agents can only read and write text files. They cannot run commands, install, download or make images, so plan nothing that needs it.";
 
     private readonly string? _model;
+    private readonly bool _anyProject;
     private readonly Func<string, CancellationToken, Task<string>> _processRunner;
 
     // cli: "claude" (default, `claude -p`) or "opencode" (`opencode run --agent plan`, the
@@ -31,11 +45,12 @@ public sealed class ClaudeCliCoordinator : ICoordinator
     // Same prompts and StdoutSanitizer either way; only the spawn differs (FR-36).
     public ClaudeCliCoordinator(string? model = null,
         Func<string, CancellationToken, Task<string>>? processRunner = null, string cli = "claude",
-        string? workingDirectory = null)
+        string? workingDirectory = null, ToolGuard? guard = null)
     {
         _model = model;
         Cli = cli;
-        _processRunner = processRunner ?? ((prompt, ct) => SpawnAsync(prompt, _model, cli, workingDirectory, ct));
+        _anyProject = workingDirectory is { Length: > 0 } dir && !Quality.QualityGate.IsMaven(dir);
+        _processRunner = processRunner ?? ((prompt, ct) => SpawnAsync(prompt, _model, cli, workingDirectory, guard, ct));
     }
 
     public string Cli { get; }
@@ -50,6 +65,8 @@ public sealed class ClaudeCliCoordinator : ICoordinator
                 Arguments = "--version",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                StandardOutputEncoding = System.Text.Encoding.UTF8, // not the console code page
+                StandardErrorEncoding = System.Text.Encoding.UTF8,
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
@@ -81,13 +98,14 @@ public sealed class ClaudeCliCoordinator : ICoordinator
 
     public async Task<IReadOnlyList<SubTask>> DecomposeAsync(string instruction, CancellationToken ct)
     {
-        var prompt = $"{SystemPrompt}\n\nUser request: {instruction}";
+        var prompt = $"{SystemPrompt}{(_anyProject ? AnyProject : "")}\n\nUser request: {instruction}";
         var stdout = await _processRunner(prompt, ct);
         return SubTaskDeserializer.Parse(stdout);
     }
 
-    public async Task<ContractGenerationResult> GenerateContractAsync(SubTask subTask, CancellationToken ct)
+    public async Task<ContractGenerationResult?> GenerateContractAsync(SubTask subTask, CancellationToken ct)
     {
+        if (_anyProject) return null;
         var prompt =
             $"{ContractPrompt}\n" +
             $"Module: {subTask.ModuleName}\n" +
@@ -100,22 +118,30 @@ public sealed class ClaudeCliCoordinator : ICoordinator
     // workingDirectory: the configured project root, so the coordinator decomposes against
     // the codebase NEXUS is orchestrating, not whatever folder NEXUS was launched from.
     private static async Task<string> SpawnAsync(
-        string prompt, string? model, string cli, string? workingDirectory, CancellationToken ct)
+        string prompt, string? model, string cli, string? workingDirectory, ToolGuard? guard, CancellationToken ct)
     {
+        using var watch = guard?.Watch(cli, "coordinator", workingDirectory ?? Environment.CurrentDirectory, alone: true);
         var psi = new ProcessStartInfo
         {
             FileName = cli,
             WorkingDirectory = workingDirectory ?? "",
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8, // not the console code page
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true
         };
         if (cli == "opencode")
         {
+            if (workingDirectory is { Length: > 0 }) psi.Environment["PWD"] = workingDirectory;
             psi.ArgumentList.Add("run");
             psi.ArgumentList.Add("--agent");
             psi.ArgumentList.Add("plan");
+            var config = new System.Text.Json.Nodes.JsonObject { ["permission"] = Roles.Planner.OpenCodePermission() };
+            guard?.AddToOpenCode(psi, config, watch);
+            psi.Environment["OPENCODE_CONFIG_CONTENT"] = config.ToJsonString();
         }
         else
         {
@@ -127,10 +153,19 @@ public sealed class ClaudeCliCoordinator : ICoordinator
             psi.ArgumentList.Add(model);
         }
         psi.ArgumentList.Add(prompt);
+        if (cli != "opencode")
+        {
+            // After the prompt: --tools takes every word that follows it.
+            psi.ArgumentList.Add("--tools");
+            psi.ArgumentList.Add(Roles.Planner.ClaudeTools);
+            guard?.AddToClaude(psi, watch);
+        }
 
+        using var turn = await Adapters.OpenCodeStart.TurnAsync(cli, ct);
         using var process = Process.Start(psi)
             ?? throw new InvalidOperationException(
                 $"Failed to start '{cli}' CLI — is it installed and in PATH?");
+        process.StandardInput.Close(); // the CLI reads it to the end first, and NEXUS's own may never end
         Adapters.ChildProcessTracker.Track(process);
 
         // Kill the child process if the caller cancels.
@@ -144,7 +179,9 @@ public sealed class ClaudeCliCoordinator : ICoordinator
         var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
         var stderrTask = process.StandardError.ReadToEndAsync(ct);
 
-        await process.WaitForExitAsync(ct);
+        var exited = process.WaitForExitAsync(ct);
+        _ = Adapters.OpenCodeStart.EndWhenUpAsync(turn, ct, watch?.Loaded ?? exited, exited);
+        await exited;
         var stdout = await stdoutTask;
         var stderr = await stderrTask;
 

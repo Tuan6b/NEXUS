@@ -1,384 +1,125 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Nexus.App.ViewModels"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="700"
-        x:Class="Nexus.App.Views.MainWindow"
-        x:DataType="vm:MainWindowViewModel"
-        Icon="/Assets/avalonia-logo.ico"
-        Title="NEXUS — Multi-Agent Orchestrator"
-        MinWidth="900" MinHeight="600"
-        Background="#181825">
+        xmlns:c="using:Nexus.App.Controls"
+        xmlns:v="using:Nexus.App.Views"
+        x:Class="Nexus.App.Views.MainWindow" x:DataType="vm:MainWindowViewModel"
+        Title="NEXUS" Width="1440" Height="900" MinWidth="920" MinHeight="640">
+    <Window.KeyBindings>
+        <KeyBinding Gesture="Ctrl+N" Command="{Binding GoHomeCommand}"/>
+        <KeyBinding Gesture="Ctrl+K" Command="{Binding OpenPaletteCommand}"/>
+        <KeyBinding Gesture="Escape" Command="{Binding EscapeCommand}"/>
+        <KeyBinding Gesture="Ctrl+OemTilde" Command="{Binding ToggleTerminalCommand}"/>
+        <KeyBinding Gesture="Ctrl+Shift+D" Command="{Binding ToggleSideCommand}"/>
+        <KeyBinding Gesture="Ctrl+Tab" Command="{Binding NextSessionCommand}"/>
+        <KeyBinding Gesture="Ctrl+Shift+I" Command="{Binding Composer.ToggleAgentMenuCommand}"/>
+    </Window.KeyBindings>
 
-    <Window.Styles>
-        <Style Selector="Button.small">
-            <Setter Property="Padding" Value="8,3"/>
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="Foreground" Value="#1E1E2E"/>
-        </Style>
-        <Style Selector="Button.link">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Padding" Value="0"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Foreground" Value="#CDD6F4"/>
-            <Setter Property="Cursor" Value="Hand"/>
-        </Style>
-        <Style Selector="TextBlock.label">
-            <Setter Property="Foreground" Value="#BAC2DE"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Margin" Value="0,8,0,2"/>
-        </Style>
-    </Window.Styles>
-
-    <DockPanel>
-
-        <!-- Region 1: Task Input bar -->
-        <Border DockPanel.Dock="Top" Padding="12,8" Background="#1E1E2E"
-                BorderThickness="0,0,0,1" BorderBrush="#45475A">
-            <DockPanel>
-                <TextBlock DockPanel.Dock="Left" Text="NEXUS" FontSize="18" FontWeight="Bold"
-                           Foreground="#CBA6F7" VerticalAlignment="Center" Margin="0,0,16,0"/>
-                <Button DockPanel.Dock="Right" Content="Settings"
-                        Command="{Binding OpenSettingsCommand}"
-                        Padding="12,6" Margin="8,0,0,0"
-                        Background="#45475A" Foreground="#CDD6F4"/>
-                <Button DockPanel.Dock="Right" Content="Submit"
-                        Command="{Binding SubmitCommand}"
-                        Padding="16,6" Margin="8,0,0,0"
-                        Background="#CBA6F7" Foreground="#1E1E2E" FontWeight="SemiBold"/>
-                <TextBox Text="{Binding TaskInput}"
-                         PlaceholderText="Describe the task to decompose and run..."
-                         VerticalAlignment="Center" Background="#313244" Foreground="#CDD6F4"/>
-            </DockPanel>
-        </Border>
-
-        <!-- Region 4: Activity log (bottom, UC-03 step 3 / FR-32) -->
-        <Border DockPanel.Dock="Bottom" Height="150" Background="#1E1E2E"
-                BorderThickness="0,1,0,0" BorderBrush="#45475A">
-            <DockPanel Margin="8,6,8,6">
-                <TextBlock DockPanel.Dock="Top" Text="Activity Log" FontWeight="SemiBold"
-                           Foreground="#6C7086" FontSize="11" Margin="0,0,0,4"/>
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <ItemsControl ItemsSource="{Binding ActivityLog}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="x:String">
-                                <SelectableTextBlock Text="{Binding}" Foreground="#BAC2DE"
-                                                     FontSize="11" FontFamily="Cascadia Code,Consolas,Monospace"
-                                                     TextWrapping="Wrap" Margin="0,1"/>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-            </DockPanel>
-        </Border>
-
-        <!-- Region 3: Agent status panel (right) -->
-        <Border DockPanel.Dock="Right" Width="200" Padding="8" Background="#1E1E2E"
-                BorderThickness="1,0,0,0" BorderBrush="#45475A">
-            <StackPanel>
-                <TextBlock Text="Agents" FontWeight="SemiBold" Foreground="#CDD6F4"
-                           Margin="0,4,0,8" FontSize="13"/>
-                <ItemsControl ItemsSource="{Binding Agents}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:AgentStatusViewModel">
-                            <Border Padding="6,4" Margin="0,2" CornerRadius="4" Background="#313244">
-                                <StackPanel>
-                                    <DockPanel>
-                                        <Ellipse DockPanel.Dock="Left" Width="8" Height="8"
-                                                 Margin="0,0,6,0" VerticalAlignment="Center"
-                                                 Fill="{Binding DotColor}"/>
-                                        <TextBlock Text="{Binding AgentId}" Foreground="#CDD6F4"
-                                                   FontSize="12" VerticalAlignment="Center"/>
-                                    </DockPanel>
-                                    <TextBlock Text="{Binding LastSeen}" Foreground="#6C7086"
-                                               FontSize="10" Margin="14,2,0,0"/>
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
-        </Border>
-
-        <Panel>
-            <!-- Region 2: Task board (kanban), with UC-03 Alt 2a filter -->
-            <DockPanel>
-            <TextBox DockPanel.Dock="Top" Text="{Binding TaskFilter}" Margin="12,8,12,0"
-                     PlaceholderText="Filter by task, agent or status…" Background="#313244" Foreground="#CDD6F4"/>
-            <Grid ColumnDefinitions="*,*,*,*" Margin="8,8,8,8">
-
-                <!-- Pending (incl. Orphaned awaiting respawn) -->
-                <StackPanel Grid.Column="0" Margin="4">
-                    <Border Background="#45475A" CornerRadius="6,6,0,0" Padding="8,5">
-                        <TextBlock Text="PENDING" FontWeight="Bold" Foreground="#F38BA8" FontSize="11"/>
+    <Panel>
+        <DockPanel>
+            <!-- Rail: projects and their sessions -->
+            <Border Name="Rail" DockPanel.Dock="Left" Classes="vr" Width="272">
+                <DockPanel>
+                    <Border DockPanel.Dock="Top" Classes="hb" Height="60">
+                        <DockPanel Margin="20,0,12,0">
+                            <c:ShapeView Shape="{Binding Composer.AgentShape}" Width="22" Height="22"/>
+                            <Button DockPanel.Dock="Right" Classes="ib" Command="{Binding OpenPaletteCommand}" ToolTip.Tip="Search (Ctrl K)" AutomationProperties.Name="Search sessions and commands">
+                                <c:Icon Data="{StaticResource I.Search}"/>
+                            </Button>
+                            <TextBlock Text="NEXUS" FontSize="16" FontWeight="Bold" LetterSpacing="-0.3" VerticalAlignment="Center" Margin="10,0"/>
+                        </DockPanel>
                     </Border>
-                    <ItemsControl ItemsSource="{Binding PendingTasks}" Background="#1E1E2E">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:TaskCardViewModel">
-                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2" IsVisible="{Binding MatchesFilter}">
-                                    <StackPanel>
-                                        <Button Classes="link" Content="{Binding TaskId}" ToolTip.Tip="Details"
-                                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ShowDetailsCommand}"
-                                                CommandParameter="{Binding TaskId}"/>
-                                        <TextBlock Text="{Binding StatusLabel}" Foreground="#6C7086" FontSize="11"/>
-                                        <TextBlock Text="{Binding StatusNote}" Foreground="#FAB387" FontSize="10"/>
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-
-                <!-- Running -->
-                <StackPanel Grid.Column="1" Margin="4">
-                    <Border Background="#45475A" CornerRadius="6,6,0,0" Padding="8,5">
-                        <TextBlock Text="RUNNING" FontWeight="Bold" Foreground="#FAB387" FontSize="11"/>
+                    <Button DockPanel.Dock="Top" Classes="btn" Margin="12,12,12,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding GoHomeCommand}" AutomationProperties.Name="New session">
+                        <StackPanel Orientation="Horizontal" Spacing="8"><c:Icon Data="{StaticResource I.Plus}"/><TextBlock Text="New session" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                    <Border DockPanel.Dock="Bottom" Classes="hr" Padding="12,10">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Classes="ib" Command="{Binding FlipThemeCommand}" ToolTip.Tip="Switch between light and dark" AutomationProperties.Name="Switch between light and dark">
+                                <c:Icon Data="{StaticResource I.Contrast}"/>
+                            </Button>
+                            <Button Classes="btn txt" Classes.on="{Binding IsSettings}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="8,0" Command="{Binding GoSettingsCommand}" AutomationProperties.Name="Settings">
+                                <StackPanel Orientation="Horizontal" Spacing="8"><c:Icon Data="{StaticResource I.Sliders}"/><TextBlock Text="Settings" VerticalAlignment="Center"/></StackPanel>
+                            </Button>
+                        </DockPanel>
                     </Border>
-                    <ItemsControl ItemsSource="{Binding RunningTasks}" Background="#1E1E2E">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:TaskCardViewModel">
-                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2" IsVisible="{Binding MatchesFilter}">
-                                    <StackPanel>
-                                        <Button Classes="link" Content="{Binding TaskId}" ToolTip.Tip="Details"
-                                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ShowDetailsCommand}"
-                                                CommandParameter="{Binding TaskId}"/>
-                                        <ProgressBar Value="{Binding ProgressPercent}" Maximum="100"
-                                                     Height="6" Margin="0,4,0,2" Foreground="#FAB387"/>
-                                        <TextBlock Text="{Binding StatusNote}" Foreground="#6C7086"
-                                                   FontSize="10"/>
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-
-                <!-- Done (verified; Merged after approval) -->
-                <StackPanel Grid.Column="2" Margin="4">
-                    <Border Background="#45475A" CornerRadius="6,6,0,0" Padding="8,5">
-                        <TextBlock Text="DONE" FontWeight="Bold" Foreground="#A6E3A1" FontSize="11"/>
-                    </Border>
-                    <ItemsControl ItemsSource="{Binding DoneTasks}" Background="#1E1E2E">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:TaskCardViewModel">
-                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2" IsVisible="{Binding MatchesFilter}">
-                                    <StackPanel>
-                                        <Button Classes="link" Content="{Binding TaskId}" ToolTip.Tip="Details"
-                                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ShowDetailsCommand}"
-                                                CommandParameter="{Binding TaskId}"/>
-                                        <TextBlock Text="{Binding StatusLabel}" Foreground="#A6E3A1" FontSize="11"/>
-                                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Spacing="4"
-                                                    IsVisible="{Binding CanReview}">
-                                            <Button Classes="small" Content="Review" Background="#89B4FA"
-                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ReviewCommand}"
-                                                    CommandParameter="{Binding TaskId}"/>
-                                            <Button Classes="small" Content="Approve" Background="#A6E3A1"
-                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ApproveCommand}"
-                                                    CommandParameter="{Binding TaskId}"/>
-                                            <Button Classes="small" Content="Reject" Background="#F38BA8"
-                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RejectCommand}"
-                                                    CommandParameter="{Binding TaskId}"/>
+                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="0,0,0,12">
+                            <StackPanel.Resources>
+                                <DataTemplate x:Key="SessionRow" x:DataType="vm:SessionViewModel">
+                                    <Button Classes="row" Classes.current="{Binding IsCurrent}" Padding="20,8,16,8" AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding Meta}"
+                                            Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}">
+                                        <DockPanel>
+                                            <c:ShapeView VerticalAlignment="Top" Margin="0,3,12,0" Shape="{Binding Shape}" Classes.wait="{Binding IsWait}" Classes.fail="{Binding IsFail}" Classes.idle="{Binding IsIdle}" Classes.merged="{Binding IsMerged}"/>
+                                            <StackPanel>
+                                                <TextBlock Classes="cut med" Text="{Binding Title}" FontSize="13.5" LineHeight="20"/>
+                                                <TextBlock Classes="cut dim3 tiny" Text="{Binding Meta}" LineHeight="17"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </StackPanel.Resources>
+                            <ItemsControl ItemsSource="{Binding Projects}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ProjectViewModel">
+                                        <StackPanel Margin="0,14,0,0">
+                                            <DockPanel Margin="20,0,12,4">
+                                                <Button DockPanel.Dock="Right" Classes="ib tinybtn" ToolTip.Tip="New session here" AutomationProperties.Name="New session in this project"
+                                                        Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).NewInCommand}" CommandParameter="{Binding}"><c:Icon Data="{StaticResource I.Plus}"/></Button>
+                                                <TextBlock Classes="h4 small cut" Text="{Binding Name}" ToolTip.Tip="{Binding Path}" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                            <ItemsControl ItemsSource="{Binding Sessions}" ItemTemplate="{StaticResource SessionRow}"/>
+                                            <TextBlock Classes="dim3" FontSize="12.5" Margin="20,4" Text="No sessions yet" IsVisible="{Binding !Sessions.Count}"/>
                                         </StackPanel>
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button Classes="row" Padding="20,9" Margin="0,14,0,0" Command="{Binding OpenFolderCommand}" AutomationProperties.Name="Open folder">
+                                <StackPanel Orientation="Horizontal" Spacing="12"><c:Icon Data="{StaticResource I.Folder}" Width="16" Height="16"/><TextBlock Classes="dim med" FontSize="13.5" Text="Open folder"/></StackPanel>
+                            </Button>
+                            <StackPanel IsVisible="{Binding HasArchived}" Margin="0,14,0,0">
+                                <TextBlock Classes="h4 dim small" Margin="20,6" Text="Archived"/>
+                                <ItemsControl ItemsSource="{Binding Archived}" ItemTemplate="{StaticResource SessionRow}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
 
-                <!-- Failed / Escalated / Rejected -->
-                <StackPanel Grid.Column="3" Margin="4">
-                    <Border Background="#45475A" CornerRadius="6,6,0,0" Padding="8,5">
-                        <TextBlock Text="FAILED / ESCALATED" FontWeight="Bold" Foreground="#F38BA8" FontSize="11"/>
-                    </Border>
-                    <ItemsControl ItemsSource="{Binding FailedTasks}" Background="#1E1E2E">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:TaskCardViewModel">
-                                <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2" IsVisible="{Binding MatchesFilter}">
-                                    <StackPanel>
-                                        <Button Classes="link" Content="{Binding TaskId}" ToolTip.Tip="Details"
-                                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ShowDetailsCommand}"
-                                                CommandParameter="{Binding TaskId}"/>
-                                        <TextBlock Text="{Binding StatusLabel}" Foreground="#F38BA8" FontSize="11"/>
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-            </Grid>
+            <v:SideView Name="SidePane" DockPanel.Dock="Right" DataContext="{Binding Side}" IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsSideVisible}"/>
+
+            <Panel>
+                <v:WorkView Name="Work" IsVisible="{Binding IsWork}"/>
+                <v:SettingsView DataContext="{Binding Settings}" IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsSettings}"/>
+            </Panel>
+        </DockPanel>
+
+        <!-- Messages from the app itself -->
+        <c:Glass HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,74,20,0" MaxWidth="460" CornerRadius="4,18,4,4"
+                 Tint="{DynamicResource GlassTint}" Edge="{DynamicResource Line2}" IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <DockPanel Margin="18,8,8,8">
+                <Button DockPanel.Dock="Right" Classes="ib tinybtn" VerticalAlignment="Top" Command="{Binding CloseNoticeCommand}" AutomationProperties.Name="Dismiss"><c:Icon Data="{StaticResource I.X}"/></Button>
+                <SelectableTextBlock Text="{Binding Notice}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,5,10,5" FontSize="13.5" AutomationProperties.LiveSetting="Polite"/>
             </DockPanel>
+        </c:Glass>
 
-            <!-- UC-03 Alt 1a: task detail -->
-            <Border IsVisible="{Binding IsDetailOpen}" Background="#E6181825">
-                <Border Margin="24" Padding="12" Background="#1E1E2E" CornerRadius="8" MaxWidth="900"
-                        BorderThickness="1" BorderBrush="#45475A">
-                    <DockPanel>
-                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                            <Button DockPanel.Dock="Right" Classes="small" Content="Close"
-                                    Background="#45475A" Foreground="#CDD6F4"
-                                    Command="{Binding CloseDetailsCommand}"/>
-                            <TextBlock Text="Task details" FontSize="15" FontWeight="SemiBold" Foreground="#CDD6F4"/>
-                        </DockPanel>
-                        <ScrollViewer HorizontalScrollBarVisibility="Auto" Background="#11111B">
-                            <SelectableTextBlock Text="{Binding DetailText}" Foreground="#CDD6F4" Margin="8"
-                                                 FontSize="12" FontFamily="Cascadia Code,Consolas,Monospace"/>
-                        </ScrollViewer>
-                    </DockPanel>
-                </Border>
-            </Border>
-
-            <!-- UC-07 review panel / UC-08 dev-edit conflict -->
-            <Border IsVisible="{Binding IsReviewOpen}" Background="#E6181825">
-                <Border Margin="24" Padding="12" Background="#1E1E2E" CornerRadius="8"
-                        BorderThickness="1" BorderBrush="#45475A">
-                    <DockPanel>
-                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                            <Button DockPanel.Dock="Right" Classes="small" Content="Close"
-                                    Background="#45475A" Foreground="#CDD6F4"
-                                    Command="{Binding CloseReviewCommand}"/>
-                            <TextBlock FontSize="15" FontWeight="SemiBold" Foreground="#CDD6F4"
-                                       Text="{Binding ReviewTaskId, StringFormat='Review: {0}'}"/>
-                        </DockPanel>
-
-                        <!-- UC-08 choices -->
-                        <StackPanel DockPanel.Dock="Top" IsVisible="{Binding HasConflict}" Margin="0,0,0,8">
-                            <TextBlock Text="{Binding ConflictSummary}" Foreground="#F9E2AF" FontSize="12"/>
-                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,6,0,0">
-                                <Button Classes="small" Content="Keep mine" Background="#F9E2AF"
-                                        Command="{Binding KeepMineCommand}"/>
-                                <Button Classes="small" Content="Take agent's" Background="#FAB387"
-                                        Command="{Binding TakeAgentCommand}"/>
-                                <Button Classes="small" Content="View both diffs" Background="#89B4FA"
-                                        Command="{Binding ViewBothDiffsCommand}"/>
-                            </StackPanel>
-                        </StackPanel>
-
-                        <!-- UC-07 actions -->
-                        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsVisible="{Binding !HasConflict}">
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0">
-                                <Button Classes="small" Content="Request fix" Background="#F9E2AF"
-                                        Command="{Binding RequestFixCommand}"/>
-                                <Button Classes="small" Content="Approve" Background="#A6E3A1"
-                                        Command="{Binding ApproveCommand}" CommandParameter="{x:Null}"/>
-                                <Button Classes="small" Content="Reject" Background="#F38BA8"
-                                        Command="{Binding RejectCommand}" CommandParameter="{x:Null}"/>
-                            </StackPanel>
-                            <TextBox Text="{Binding FeedbackText}" Background="#313244" Foreground="#CDD6F4"
-                                     PlaceholderText="Feedback for the agent (used by Request fix)..."/>
-                        </DockPanel>
-
-                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
-                                      Background="#11111B">
-                            <SelectableTextBlock Text="{Binding ReviewText}" Foreground="#CDD6F4" Margin="8"
-                                                 FontSize="12" FontFamily="Cascadia Code,Consolas,Monospace"/>
-                        </ScrollViewer>
-                    </DockPanel>
-                </Border>
-            </Border>
-
-            <!-- UC-09 settings + UC-10 agents -->
-            <Border IsVisible="{Binding IsSettingsOpen}" Background="#E6181825">
-                <Border Margin="24" Padding="16" Background="#1E1E2E" CornerRadius="8" MaxWidth="720"
-                        BorderThickness="1" BorderBrush="#45475A">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="6"
-                                    HorizontalAlignment="Right" Margin="0,12,0,0">
-                            <Button Classes="small" Content="Cancel" Background="#45475A" Foreground="#CDD6F4"
-                                    Command="{Binding CloseSettingsCommand}"/>
-                            <Button Classes="small" Content="Save" Background="#CBA6F7"
-                                    Command="{Binding SaveSettingsCommand}"/>
-                        </StackPanel>
-                        <ScrollViewer>
-                            <StackPanel>
-                                <TextBlock Text="Settings" FontSize="15" FontWeight="SemiBold" Foreground="#CDD6F4"/>
-                                <TextBlock Text="{Binding SettingsErrors}" Foreground="#F38BA8" FontSize="12"
-                                           TextWrapping="Wrap" IsVisible="{Binding SettingsErrors, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-
-                                <TextBlock Classes="label" Text="Project root (blank = NEXUS_PROJECT_ROOT or current folder)"/>
-                                <TextBox Text="{Binding SettingsProjectRoot}" Background="#313244" Foreground="#CDD6F4"/>
-
-                                <Grid ColumnDefinitions="*,12,*">
-                                    <StackPanel Grid.Column="0">
-                                        <TextBlock Classes="label" Text="Max concurrent agents (1-20)"/>
-                                        <TextBox Text="{Binding SettingsMaxConcurrent}" Background="#313244" Foreground="#CDD6F4"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Classes="label" Text="Max retries before ESCALATED (0-10)"/>
-                                        <TextBox Text="{Binding SettingsMaxRetries}" Background="#313244" Foreground="#CDD6F4"/>
-                                    </StackPanel>
-                                </Grid>
-
-                                <Grid ColumnDefinitions="Auto,12,*">
-                                    <StackPanel Grid.Column="0">
-                                        <TextBlock Classes="label" Text="Coordinator"/>
-                                        <ComboBox ItemsSource="{Binding CoordinatorChoices}"
-                                                  SelectedItem="{Binding SettingsCoordinatorAdapter}" MinWidth="160"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Classes="label" Text="Coordinator model (blank = CLI default)"/>
-                                        <TextBox Text="{Binding SettingsCoordinatorModel}" Background="#313244" Foreground="#CDD6F4"/>
-                                    </StackPanel>
-                                </Grid>
-
-                                <TextBlock Classes="label" Text="Worker agent"/>
-                                <ComboBox ItemsSource="{Binding WorkerAdapterChoices}"
-                                          SelectedItem="{Binding SettingsWorkerAdapter}" MinWidth="200"/>
-
-                                <Grid ColumnDefinitions="*,12,*">
-                                    <StackPanel Grid.Column="0">
-                                        <TextBlock Classes="label" Text="Worker model (blank = CLI default)"/>
-                                        <TextBox Text="{Binding SettingsWorkerModel}" Background="#313244" Foreground="#CDD6F4"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Classes="label" Text="Fallback models on quota (comma-separated)"/>
-                                        <TextBox Text="{Binding SettingsFallbackModels}" Background="#313244" Foreground="#CDD6F4"/>
-                                    </StackPanel>
-                                </Grid>
-
-                                <TextBlock Text="Agents" FontSize="15" FontWeight="SemiBold" Foreground="#CDD6F4" Margin="0,16,0,4"/>
-                                <ItemsControl ItemsSource="{Binding InstallableAgents}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:AgentEntryViewModel">
-                                            <Border Background="#313244" CornerRadius="4" Padding="8" Margin="0,2">
-                                                <StackPanel>
-                                                    <DockPanel>
-                                                        <Button DockPanel.Dock="Right" Classes="small" Content="Install…"
-                                                                Background="#89B4FA" IsVisible="{Binding CanInstall}"
-                                                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).InstallAgentCommand}"
-                                                                CommandParameter="{Binding}"/>
-                                                        <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsEnabled}"
-                                                                  ToolTip.Tip="Enabled — NEXUS may use this agent" Margin="0,0,6,0"/>
-                                                        <TextBlock Text="{Binding DisplayName}" Foreground="#CDD6F4"
-                                                                   FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                                        <TextBlock Text="{Binding State}" Foreground="#6C7086"
-                                                                   Margin="8,0,0,0" VerticalAlignment="Center"/>
-                                                    </DockPanel>
-                                                    <StackPanel IsVisible="{Binding IsConfirming}" Margin="0,6,0,0">
-                                                        <TextBlock Text="{Binding ConfirmText}" Foreground="#F9E2AF"
-                                                                   FontSize="11" TextWrapping="Wrap"/>
-                                                        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,6,0,0">
-                                                            <Button Classes="small" Content="Confirm install" Background="#A6E3A1"
-                                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ConfirmInstallCommand}"
-                                                                    CommandParameter="{Binding}"/>
-                                                            <Button Classes="small" Content="Cancel" Background="#45475A" Foreground="#CDD6F4"
-                                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CancelInstallCommand}"
-                                                                    CommandParameter="{Binding}"/>
-                                                        </StackPanel>
-                                                    </StackPanel>
-                                                </StackPanel>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                        </ScrollViewer>
-                    </DockPanel>
-                </Border>
-            </Border>
+        <!-- Search -->
+        <Panel IsVisible="{Binding IsPaletteOpen}">
+            <Border Background="Transparent" Name="PaletteBackdrop"/>
+            <c:Glass Width="620" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,120,0,0" CornerRadius="4,32,4,4"
+                     Tint="{DynamicResource GlassTint}" Edge="{DynamicResource Line2}">
+                <StackPanel>
+                    <TextBox Name="PaletteBox" Classes="bare" Margin="24,20" FontSize="18" Text="{Binding PaletteQuery}" PlaceholderText="Search sessions and commands"/>
+                    <Border Classes="inner" Padding="6">
+                        <ListBox Name="PaletteList" Classes="flat" MaxHeight="380" ItemsSource="{Binding PaletteItems}" SelectedItem="{Binding PaletteSelection}">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:PaletteItem">
+                                    <DockPanel Margin="16,10" Background="Transparent"><c:ShapeView Shape="{Binding Shape}" Margin="0,0,12,0"/><TextBlock DockPanel.Dock="Right" Classes="dim small" Text="{Binding Kind}"/><TextBlock Classes="cut" Text="{Binding Name}"/></DockPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Border>
+                </StackPanel>
+            </c:Glass>
         </Panel>
-    </DockPanel>
-
+    </Panel>
 </Window>

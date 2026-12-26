@@ -254,7 +254,7 @@ public sealed class RetryLoopTests
                 new("auth", "do auth", ["src/auth/**"], []),
             ]);
 
-        public Task<ContractGenerationResult> GenerateContractAsync(SubTask subTask, CancellationToken ct)
+        public Task<ContractGenerationResult?> GenerateContractAsync(SubTask subTask, CancellationToken ct)
         {
             ContractCalls.Add(subTask);
             return _stub.GenerateContractAsync(subTask, ct);
@@ -404,7 +404,26 @@ public sealed class RetryLoopTests
         public Task<IReadOnlyList<SubTask>> DecomposeAsync(string instruction, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<SubTask>>(Enumerable.Range(1, count)
                 .Select(i => new SubTask($"m{i}", "i", [$"src/m{i}/**"], [])).ToList());
-        public Task<ContractGenerationResult> GenerateContractAsync(SubTask subTask, CancellationToken ct) =>
+        public Task<ContractGenerationResult?> GenerateContractAsync(SubTask subTask, CancellationToken ct) =>
             _stub.GenerateContractAsync(subTask, ct);
+    }
+
+    [Fact]
+    public async Task SecondRun_WithTheSameModuleNames_KeepsTheFirstRunsTasksReviewable()
+    {
+        var sink = new RecordingSink();
+        var adapter = new FakeAdapter((t, _, _) => Task.FromResult(Ok(t)));
+        var orchestrator = new NexusOrchestrator(new StubCoordinator(), adapter, sink);
+        RunTarget For(string root) => new(new StubCoordinator(), adapter, null, root, new NexusSettings());
+
+        await orchestrator.SubmitAsync("one", CancellationToken.None, For("root-a"), "run-a");
+        await orchestrator.SubmitAsync("two", CancellationToken.None, For("root-b"), "run-b");
+        for (var i = 0; i < 100 && sink.Events.OfType<RunCompletedEvent>().Count() < 2; i++) await Task.Delay(50);
+
+        Assert.Equal("root-a", orchestrator.GetTaskInfo("auth")!.ProjectRoot);
+        Assert.Equal("root-b", orchestrator.GetTaskInfo("auth-2")!.ProjectRoot);
+        var booking = sink.Events.OfType<TaskCreatedEvent>().Single(e => e.Task.Id == "booking-2").Task;
+        Assert.Equal(["auth-2"], booking.DependsOn);
+        Assert.Equal("run-b", booking.RunId);
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Nexus.Core.Domain;
 
 namespace Nexus.Core.Adapters;
 
@@ -15,7 +16,9 @@ public sealed record TaskExecutionContext(
     string BaselineHash,
     IReadOnlyList<string> OwnsFiles,
     IReadOnlyList<string>? ProtectedFiles = null,
-    IReadOnlyList<string>? ScopeLimit = null);
+    IReadOnlyList<string>? ScopeLimit = null,
+    string Role = Roles.Builder,
+    Workspace.WorkEnvironment? Environment = null);
 
 // Bridges the MCP tool call thread (Nexus.Mcp, report_done/report_failed) back to the
 // orchestrator's adapter.RunAsync call (Nexus.Core) that is awaiting this task's outcome.
@@ -41,6 +44,8 @@ public sealed class WorkerReportBridge
     // report_done is running the quality gate (mvn can take >90s): the watchdog must not
     // treat the silence as a dead agent.
     public void BeginVerify(string taskId) => _verifying[taskId] = 0;
+    // Also used while a CLI is still starting: its first run can spend minutes installing itself.
+    public void EndVerify(string taskId) => _verifying.TryRemove(taskId, out _);
     public bool IsVerifying(string taskId) => _verifying.ContainsKey(taskId);
 
     // Awaited by a real adapter right after spawning the worker process.

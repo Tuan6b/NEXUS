@@ -1,4 +1,5 @@
 using Nexus.Core.Domain;
+using Nexus.Core.Workspace;
 using TaskStatus = Nexus.Core.Domain.TaskStatus;
 
 namespace Nexus.Core.Pipeline;
@@ -23,6 +24,12 @@ public record ContractPublishedEvent(string Module, string Method, string Signat
 
 public record HeartbeatEvent(string TaskId, DateTimeOffset Timestamp) : StateEvent;
 
+// What a researcher or a check found.
+public record TaskReportEvent(string TaskId, string Report) : StateEvent;
+
+// The guard stopped something, or asked about it.
+public record GuardNoticeEvent(Guard.GuardNotice Notice) : StateEvent;
+
 // UC-06 step 4: task goes back to PENDING for a respawn; RetryCount persisted by the consumer.
 public record TaskRetryingEvent(string TaskId, int RetryCount, string Reason) : StateEvent;
 
@@ -37,6 +44,12 @@ public record RunStartedEvent(
     string Instruction,
     string[] Modules,
     string? BaseCommitHash) : StateEvent;
+
+// Projects, sessions and messages are written by the same single consumer as everything else.
+public record ProjectSavedEvent(Project Project) : StateEvent;
+public record ProjectRemovedEvent(string Path) : StateEvent;
+public record SessionSavedEvent(Session Session) : StateEvent;
+public record MessageSavedEvent(ChatMessage Message) : StateEvent;
 
 public record RunCompletedEvent(
     string RunId,

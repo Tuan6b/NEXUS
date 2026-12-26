@@ -6,7 +6,8 @@ public static class DatabaseInitializer
 {
     public static string GetDbPath()
     {
-        var basePath = AppContext.BaseDirectory;
+        // NEXUS_HOME: keep state somewhere other than next to the executable.
+        var basePath = Environment.GetEnvironmentVariable("NEXUS_HOME") is { Length: > 0 } home ? home : AppContext.BaseDirectory;
         var nexusDir = Path.Combine(basePath, ".nexus");
         Directory.CreateDirectory(nexusDir);
         return Path.Combine(nexusDir, "state.db");
@@ -72,11 +73,30 @@ public static class DatabaseInitializer
                 BaseCommitHash TEXT,
                 CompletedAt TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS Projects (Path TEXT PRIMARY KEY, Name TEXT NOT NULL, AddedAt TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS Sessions (Id TEXT PRIMARY KEY, UpdatedAt TEXT NOT NULL, Json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS Messages (
+                Id TEXT PRIMARY KEY,
+                SessionId TEXT NOT NULL,
+                Role TEXT NOT NULL,
+                Author TEXT NOT NULL,
+                Text TEXT NOT NULL,
+                At TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS GuardLog (
+                At TEXT NOT NULL, Owner TEXT NOT NULL, Agent TEXT NOT NULL, Tool TEXT NOT NULL,
+                Detail TEXT NOT NULL, Reason TEXT NOT NULL, Outcome TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS MessagesBySession ON Messages (SessionId, At);
             """;
         cmd.ExecuteNonQuery();
 
         // Idempotent column additions for existing databases.
         TryAddColumn(conn, "Tasks", "RunId", "TEXT NOT NULL DEFAULT ''");
+        TryAddColumn(conn, "Tasks", "Role", "TEXT NOT NULL DEFAULT 'builder'");
+        TryAddColumn(conn, "Tasks", "Model", "TEXT");
+        TryAddColumn(conn, "Tasks", "Report", "TEXT NOT NULL DEFAULT ''");
     }
 
     private static void TryAddColumn(SqliteConnection conn, string table, string column, string definition)

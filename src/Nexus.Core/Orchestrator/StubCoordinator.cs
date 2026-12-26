@@ -14,7 +14,7 @@ public sealed class StubCoordinator : ICoordinator
     }
 
     // Returns fake Java interface + JUnit test so the full pipeline runs offline.
-    public Task<ContractGenerationResult> GenerateContractAsync(SubTask subTask, CancellationToken ct)
+    public Task<ContractGenerationResult?> GenerateContractAsync(SubTask subTask, CancellationToken ct)
     {
         var pascal = ToPascal(subTask.ModuleName);
         var pkg = $"com.example.{subTask.ModuleName.Replace("-", "")}";
@@ -41,11 +41,11 @@ public sealed class StubCoordinator : ICoordinator
             $"    }}\n" +
             $"}}\n");
 
-        return Task.FromResult(result);
+        return Task.FromResult<ContractGenerationResult?>(result);
     }
 
     private static string ToPascal(string kebab) =>
         string.Concat(kebab.Split('-').Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
 }
 
-public record SubTask(string ModuleName, string Instruction, string[] OwnsFiles, string[] DependsOn);
+public record SubTask(string ModuleName, string Instruction, string[] OwnsFiles, string[] DependsOn, string? Worker = null, string Interface = "");

@@ -8,4 +8,7 @@ public record TaskItem(
     string[] OwnsFiles,
     string[] DependsOn,
     int RetryCount,
-    string RunId = "");
+    string RunId = "",
+    string Role = "builder",   // see Roles
+    string? Model = null,      // null = the agent's default
+    string Report = "");       // what a role that reports found

@@ -6,7 +6,7 @@ namespace Nexus.Core.Settings;
 
 // FR-09 / FR-37: per-agent-type profile, `.nexus/profiles/<agent>.yaml` (agent = catalog id:
 // opencode | claude). Overrides the global worker model + fallbacks for that agent type.
-//   source_type: cli            # only cli — NEXUS drives CLIs headlessly
+//   source_type: cli            # only cli; API and local workers are set up under Settings, Providers
 //   model: anthropic/claude-sonnet-4
 //   fallback_models: [openai/gpt-4.1]
 //   scope:

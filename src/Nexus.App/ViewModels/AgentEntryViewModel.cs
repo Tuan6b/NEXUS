@@ -8,13 +8,15 @@ public partial class AgentEntryViewModel(AgentCatalogEntry entry) : ObservableOb
 {
     public AgentCatalogEntry Entry { get; } = entry;
     public string DisplayName => Entry.DisplayName;
+    public string Shape => Controls.Shapes.ForAgent(Entry.Id);
 
-    [ObservableProperty] private string _state = "checking…";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanInstall))] private string _state = Checking;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanInstall))] private bool _isInstalled;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanInstall))] private bool _isBusy;
     [ObservableProperty] private bool _isConfirming;
     [ObservableProperty] private bool _isEnabled = true; // FR-42
     [ObservableProperty] private string _confirmText = "";
 
-    public bool CanInstall => !IsInstalled && !IsBusy;
+    private const string Checking = "Checking";
+    public bool CanInstall => !IsInstalled && !IsBusy && State != Checking;
 }

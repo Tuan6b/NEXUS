@@ -6,6 +6,7 @@ namespace Nexus.Core.Adapters;
 public sealed class StubAdapter : IAgentAdapter
 {
     private readonly IEventSink _sink;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _seen = new();
 
     public string Type => "stub";
     public AgentSource Source => AgentSource.Cli;
@@ -28,6 +29,12 @@ public sealed class StubAdapter : IAgentAdapter
         }
 
         var fakeDiff = $"--- a/{task.OwnsFiles.FirstOrDefault() ?? "file"}\n+++ b/{task.OwnsFiles.FirstOrDefault() ?? "file"}\n@@ stub diff @@";
-        return new AgentRunResult(task.TaskId, true, null, fakeDiff, null);
+        var role = Roles.Get(task.Role);
+        if (!role.Reports) return new AgentRunResult(task.TaskId, true, null, fakeDiff, null);
+        // The demo's security review finds something the first time, so there is something to send back.
+        var problem = task.Role == Roles.Assurance && _seen.TryAdd(task.TaskId, 0);
+        return new AgentRunResult(task.TaskId, true, null, "", null, Problems: problem, Report: problem
+            ? "**Demo report, no model was used.**\n\n1. `AuthServiceTest.java` accepts any input. Reject empty names and long passwords.\n2. Nothing limits how often a login may fail."
+            : $"**Demo report, no model was used.** {role.Name}: nothing to {(role.Early ? "add" : "fix")}.");
     }
 }

@@ -1,0 +1,189 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="using:Nexus.App.Controls">
+
+    <Style Selector="Window">
+        <Setter Property="Background" Value="{DynamicResource Bg}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+        <Setter Property="FontFamily" Value="{StaticResource Font.Body}"/>
+        <Setter Property="FontSize" Value="14"/>
+    </Style>
+    <Style Selector=":is(Control)">
+        <Setter Property="FocusAdorner">
+            <FocusAdornerTemplate><Border BorderThickness="2" BorderBrush="{DynamicResource P}" CornerRadius="5" Margin="-3"/></FocusAdornerTemplate>
+        </Setter>
+    </Style>
+
+    <!-- text -->
+    <Style Selector=":is(TextBlock).dim"><Setter Property="Foreground" Value="{DynamicResource Ink2}"/></Style>
+    <Style Selector=":is(TextBlock).dim3"><Setter Property="Foreground" Value="{DynamicResource Ink3}"/></Style>
+    <Style Selector=":is(TextBlock).err"><Setter Property="Foreground" Value="{DynamicResource Err}"/></Style>
+    <Style Selector=":is(TextBlock).add"><Setter Property="Foreground" Value="{DynamicResource Add}"/></Style>
+    <Style Selector=":is(TextBlock).small"><Setter Property="FontSize" Value="13"/></Style>
+    <Style Selector=":is(TextBlock).tiny"><Setter Property="FontSize" Value="12"/></Style>
+    <Style Selector=":is(TextBlock).med"><Setter Property="FontWeight" Value="Medium"/></Style>
+    <Style Selector=":is(TextBlock).cut"><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style>
+    <Style Selector=":is(TextBlock).wrap"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style Selector=":is(TextBlock).h2">
+        <Setter Property="FontSize" Value="30"/><Setter Property="LineHeight" Value="36"/>
+        <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="LetterSpacing" Value="-0.95"/>
+    </Style>
+    <Style Selector=":is(TextBlock).h3">
+        <Setter Property="FontSize" Value="20"/><Setter Property="LineHeight" Value="26"/>
+        <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="LetterSpacing" Value="-0.4"/>
+    </Style>
+    <Style Selector=":is(TextBlock).h4"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="LetterSpacing" Value="-0.15"/></Style>
+    <Style Selector=":is(TextBlock).mono">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Mono}"/><Setter Property="FontSize" Value="12.5"/>
+    </Style>
+    <Style Selector="TextBox.mono">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Mono}"/><Setter Property="FontSize" Value="12.5"/>
+    </Style>
+    <Style Selector="SelectableTextBlock">
+        <Setter Property="SelectionBrush" Value="{DynamicResource Selection}"/>
+        <Setter Property="ContextFlyout" Value="{x:Null}"/>
+    </Style>
+    <Style Selector="Border.code">
+        <Setter Property="Background" Value="{DynamicResource S1}"/><Setter Property="Padding" Value="14,10"/>
+        <Setter Property="CornerRadius" Value="3,14,3,3"/>
+    </Style>
+
+    <!-- hairlines -->
+    <Style Selector="Border.hr"><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="0,1,0,0"/></Style>
+    <Style Selector="Border.hb"><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="0,0,0,1"/></Style>
+    <Style Selector="Border.vr"><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="0,0,1,0"/></Style>
+    <Style Selector="Border.vl"><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1,0,0,0"/></Style>
+    <Style Selector="Border.inner"><Setter Property="BorderBrush" Value="{DynamicResource InnerLine}"/><Setter Property="BorderThickness" Value="0,1,0,0"/></Style>
+
+    <!-- shapes: ink at rest, accent when waiting for the user -->
+    <Style Selector="c|ShapeView">
+        <Setter Property="Width" Value="14"/><Setter Property="Height" Value="14"/><Setter Property="Fill" Value="{DynamicResource Ink}"/>
+        <Setter Property="Transitions"><Transitions><DoubleTransition Property="Turn" Duration="0:0:0.6" Easing="{StaticResource Spring}"/></Transitions></Setter>
+    </Style>
+    <Style Selector="c|ShapeView.wait"><Setter Property="Fill" Value="{DynamicResource P}"/></Style>
+    <Style Selector="c|ShapeView.fail"><Setter Property="Fill" Value="{DynamicResource Err}"/></Style>
+    <Style Selector="c|ShapeView.idle"><Setter Property="Fill" Value="{DynamicResource Line2}"/></Style>
+    <Style Selector="c|ShapeView.merged"><Setter Property="Fill" Value="{DynamicResource Ink3}"/></Style>
+    <Style Selector="Button.row:pointerover c|ShapeView"><Setter Property="Turn" Value="45"/></Style>
+
+    <!-- buttons -->
+    <Style Selector="Button.btn">
+        <Setter Property="Height" Value="40"/><Setter Property="Padding" Value="16,0"/><Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Line2}"/><Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="FontWeight" Value="Medium"/><Setter Property="FontSize" Value="13.5"/>
+    </Style>
+    <Style Selector="Button.btn:pointerover"><Setter Property="Background" Value="{DynamicResource S2}"/><Setter Property="CornerRadius" Value="3,14,3,14"/></Style>
+    <Style Selector="Button.btn:pressed"><Setter Property="CornerRadius" Value="14"/></Style>
+    <Style Selector="Button.sm"><Setter Property="Height" Value="34"/><Setter Property="Padding" Value="12,0"/><Setter Property="FontSize" Value="13"/></Style>
+    <Style Selector="Button.tile"><Setter Property="Padding" Value="0"/><Setter Property="Foreground" Value="{DynamicResource Ink2}"/></Style>
+    <Style Selector="Button.tile.on"><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style Selector="Button.tile Border#Frame"><Setter Property="ClipToBounds" Value="True"/><Setter Property="CornerRadius" Value="3,14,3,3"/><Setter Property="BorderThickness" Value="1"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/></Style>
+    <Style Selector="Button.tile:pointerover Border#Frame"><Setter Property="BorderBrush" Value="{DynamicResource Line2}"/></Style>
+    <Style Selector="Button.tile.on Border#Frame"><Setter Property="BorderBrush" Value="{DynamicResource Ink}"/><Setter Property="BorderThickness" Value="2"/></Style>
+    <Style Selector="Button.txt"><Setter Property="BorderBrush" Value="Transparent"/></Style>
+    <Style Selector="Button.danger"><Setter Property="Foreground" Value="{DynamicResource Err}"/></Style>
+    <Style Selector="Button.pri">
+        <Setter Property="Background" Value="{DynamicResource P}"/><Setter Property="BorderBrush" Value="{DynamicResource P}"/>
+        <Setter Property="Foreground" Value="{DynamicResource OnP}"/>
+    </Style>
+    <Style Selector="Button.pri:pointerover"><Setter Property="Background" Value="{DynamicResource PHover}"/><Setter Property="BorderBrush" Value="{DynamicResource PHover}"/></Style>
+    <Style Selector="Button.left"><Setter Property="CornerRadius" Value="14,3,3,14"/></Style>
+    <Style Selector="Button.right"><Setter Property="CornerRadius" Value="3,14,14,3"/><Setter Property="Padding" Value="9,0"/></Style>
+
+    <Style Selector="Button.ib">
+        <Setter Property="Width" Value="38"/><Setter Property="Height" Value="38"/><Setter Property="Foreground" Value="{DynamicResource Ink2}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.ib:pointerover"><Setter Property="Background" Value="{DynamicResource S2}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="CornerRadius" Value="3,13,3,13"/></Style>
+    <Style Selector="Button.ib.on, Button.btn.on"><Setter Property="Background" Value="{DynamicResource S3}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="CornerRadius" Value="13,3,13,3"/></Style>
+    <Style Selector="Button.ib.tinybtn"><Setter Property="Width" Value="30"/><Setter Property="Height" Value="30"/></Style>
+    <Style Selector="Button.ib.tinybtn c|Icon"><Setter Property="Width" Value="15"/><Setter Property="Height" Value="15"/></Style>
+
+    <Style Selector="Button.act">
+        <Setter Property="Height" Value="28"/><Setter Property="Padding" Value="8,0"/><Setter Property="FontSize" Value="12.5"/><Setter Property="Foreground" Value="{DynamicResource Ink3}"/>
+    </Style>
+    <Style Selector="Button.act:pointerover"><Setter Property="Background" Value="{DynamicResource S2}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="CornerRadius" Value="3,10,3,10"/></Style>
+    <!-- message actions appear on hover or keyboard focus, and always on the newest message -->
+    <Style Selector="StackPanel.acts"><Setter Property="Opacity" Value="0"/></Style>
+    <Style Selector="Panel.msg:pointerover StackPanel.acts, StackPanel.acts:focus-within, Panel.msg.last StackPanel.acts"><Setter Property="Opacity" Value="1"/></Style>
+
+    <Style Selector="Button.row">
+        <Setter Property="HorizontalAlignment" Value="Stretch"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="CornerRadius" Value="0"/>
+    </Style>
+    <Style Selector="Button.row:pointerover"><Setter Property="Background" Value="{DynamicResource S1}"/></Style>
+    <Style Selector="Button.row.current"><Setter Property="Background" Value="{DynamicResource S2}"/></Style>
+    <Style Selector="Button.row.line"><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="0,0,0,1"/></Style>
+    <Style Selector="c|Glass Button.row"><Setter Property="CornerRadius" Value="3"/><Setter Property="Padding" Value="10,0"/><Setter Property="Height" Value="40"/></Style>
+    <Style Selector="c|Glass Button.row:pointerover, c|Glass Button.row.current, c|Glass Button.txt:pointerover, c|Glass Button.ib:pointerover">
+        <Setter Property="Background" Value="{DynamicResource Hover}"/>
+    </Style>
+
+    <Style Selector="Button.tab">
+        <Setter Property="Padding" Value="2,0"/><Setter Property="Height" Value="44"/><Setter Property="CornerRadius" Value="0"/><Setter Property="Foreground" Value="{DynamicResource Ink2}"/>
+        <Setter Property="FontWeight" Value="Medium"/><Setter Property="FontSize" Value="13.5"/>
+        <Setter Property="BorderThickness" Value="0,0,0,2"/><Setter Property="BorderBrush" Value="Transparent"/>
+    </Style>
+    <Style Selector="Button.tab:pointerover"><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Style>
+    <Style Selector="Button.tab.on"><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="BorderBrush" Value="{DynamicResource Ink}"/></Style>
+
+    <!-- connected group -->
+    <Style Selector="RadioButton.seg">
+        <Setter Property="Height" Value="36"/><Setter Property="Padding" Value="14,0"/><Setter Property="FontSize" Value="13"/><Setter Property="FontWeight" Value="Medium"/>
+        <Setter Property="Foreground" Value="{DynamicResource Ink2}"/><Setter Property="Background" Value="{DynamicResource S2}"/>
+    </Style>
+    <Style Selector="RadioButton.seg:pointerover"><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Style>
+    <Style Selector="RadioButton.seg:checked"><Setter Property="Background" Value="{DynamicResource Ink}"/><Setter Property="Foreground" Value="{DynamicResource Bg}"/><Setter Property="CornerRadius" Value="13"/></Style>
+
+    <!-- send: wears the current agent's shape -->
+    <Style Selector="Button.send"><Setter Property="Width" Value="52"/><Setter Property="Height" Value="52"/><Setter Property="Foreground" Value="{DynamicResource OnP}"/><Setter Property="HorizontalContentAlignment" Value="Center"/></Style>
+    <Style Selector="Button.send:disabled"><Setter Property="Opacity" Value="1"/><Setter Property="Foreground" Value="{DynamicResource Ink3}"/></Style>
+    <Style Selector="Button.send c|ShapeView"><Setter Property="Width" Value="52"/><Setter Property="Height" Value="52"/><Setter Property="Fill" Value="{DynamicResource P}"/></Style>
+    <Style Selector="Button.send:disabled c|ShapeView"><Setter Property="Fill" Value="{DynamicResource S3}"/></Style>
+    <Style Selector="Button.send:pointerover c|ShapeView"><Setter Property="Turn" Value="40"/></Style>
+    <Style Selector="Button.send:pressed c|ShapeView"><Setter Property="Turn" Value="90"/></Style>
+
+    <!-- fields -->
+    <Style Selector="TextBox">
+        <Setter Property="CaretBrush" Value="{DynamicResource P}"/><Setter Property="SelectionBrush" Value="{DynamicResource Selection}"/>
+        <Setter Property="SelectionForegroundBrush" Value="{DynamicResource Ink}"/>
+        <Setter Property="MinHeight" Value="42"/><Setter Property="Padding" Value="12,10"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="FocusAdorner" Value="{x:Null}"/>
+    </Style>
+    <!-- :empty makes this outrank the opacity set in the template --><Style Selector="TextBox:empty /template/ TextBlock#PART_Placeholder"><Setter Property="Opacity" Value="1"/></Style>
+    <Style Selector="TextBox:focus"><Setter Property="CornerRadius" Value="3,12,3,3"/></Style>
+    <Style Selector="TextBox.multi"><Setter Property="AcceptsReturn" Value="True"/><Setter Property="VerticalContentAlignment" Value="Top"/><Setter Property="TextWrapping" Value="NoWrap"/></Style>
+    <Style Selector="TextBox.bare"><Setter Property="MinHeight" Value="0"/><Setter Property="Padding" Value="0"/><Setter Property="CornerRadius" Value="0"/></Style>
+    <Style Selector="TextBox.bare /template/ Border#PART_BorderElement, TextBox.bare:pointerover /template/ Border#PART_BorderElement, TextBox.bare:focus /template/ Border#PART_BorderElement">
+        <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+    </Style>
+
+    <Style Selector="ComboBox">
+        <Setter Property="MinHeight" Value="42"/><Setter Property="HorizontalAlignment" Value="Stretch"/><Setter Property="MaxDropDownHeight" Value="340"/>
+    </Style>
+    <Style Selector="ComboBox.pick">
+        <Setter Property="MinHeight" Value="36"/><Setter Property="Height" Value="36"/><Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="{DynamicResource Ink2}"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Background" Value="Transparent"/>
+        <Setter Property="MaxWidth" Value="210"/><Setter Property="MinWidth" Value="0"/><Setter Property="Padding" Value="10,0,0,0"/>
+    </Style>
+    <Style Selector="ComboBox.pick:pointerover /template/ Border#Background"><Setter Property="Background" Value="{DynamicResource Hover}"/></Style>
+    <Style Selector="ComboBoxItem"><Setter Property="Padding" Value="12,9"/></Style>
+
+    <!-- lists that select -->
+    <Style Selector="ListBox.flat"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="0"/></Style>
+    <Style Selector="ListBox.flat ListBoxItem"><Setter Property="Padding" Value="0"/><Setter Property="MinHeight" Value="0"/><Setter Property="CornerRadius" Value="3"/></Style>
+    <Style Selector="ListBox.flat ListBoxItem /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Style>
+    <Style Selector="ListBox.flat ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Hover}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Style>
+    <Style Selector="ListBox.flat ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Hover}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Style>
+
+    <!-- progress -->
+    <Style Selector="ProgressBar">
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Background" Value="{DynamicResource S3}"/>
+        <Setter Property="MinHeight" Value="3"/><Setter Property="Height" Value="3"/><Setter Property="MinWidth" Value="0"/><Setter Property="CornerRadius" Value="0"/>
+    </Style>
+    <Style Selector="ProgressBar:horizontal"><Setter Property="MinWidth" Value="0"/><Setter Property="MinHeight" Value="3"/></Style>
+
+    <Style Selector="ToolTip">
+        <Setter Property="Background" Value="{DynamicResource Ink}"/><Setter Property="Foreground" Value="{DynamicResource Bg}"/>
+        <Setter Property="BorderThickness" Value="0"/><Setter Property="FontSize" Value="12"/><Setter Property="Padding" Value="8,5"/>
+    </Style>
+</Styles>

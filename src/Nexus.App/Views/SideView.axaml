@@ -1,0 +1,130 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Nexus.App.ViewModels"
+             xmlns:c="using:Nexus.App.Controls"
+             x:Class="Nexus.App.Views.SideView" x:DataType="vm:SideViewModel">
+    <UserControl.Styles>
+        <Style Selector="Border.addline"><Setter Property="Background" Value="{DynamicResource AddBg}"/></Style>
+        <Style Selector="Border.delline"><Setter Property="Background" Value="{DynamicResource ErrBg}"/></Style>
+    </UserControl.Styles>
+    <Border Classes="vl">
+        <DockPanel>
+            <Border DockPanel.Dock="Top" Classes="hb" Height="60" Padding="20,0">
+                <DockPanel VerticalAlignment="Bottom">
+                    <StackPanel Orientation="Horizontal" Spacing="20">
+                        <Button Classes="tab" Content="Changes" Classes.on="{Binding Tab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Changes}" Command="{Binding PickTabCommand}" CommandParameter="Changes"/>
+                        <Button Classes="tab" Content="Plan" Classes.on="{Binding Tab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Plan}" Command="{Binding PickTabCommand}" CommandParameter="Plan"/>
+                        <Button Classes="tab" Content="Log" Classes.on="{Binding Tab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Log}" Command="{Binding PickTabCommand}" CommandParameter="Log"/>
+                    </StackPanel>
+                    <Button Classes="act" HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding ShowSessionCommand}" AutomationProperties.Name="Show the whole session" ToolTip.Tip="Show the whole session's changes" Margin="8,0,-8,0">
+                        <TextBlock Classes="mono cut" Text="{Binding PaneName}" MaxWidth="170"/>
+                    </Button>
+                </DockPanel>
+            </Border>
+
+            <Panel>
+                <DockPanel IsVisible="{Binding Tab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Changes}">
+                    <Border DockPanel.Dock="Bottom" Classes="hr" Padding="20,16">
+                        <StackPanel Spacing="12">
+                            <TextBlock Classes="dim wrap" FontSize="13.5" Text="{Binding Note}"/>
+                            <StackPanel IsVisible="{Binding HasConflict}" Spacing="10">
+                                <TextBlock Classes="wrap err small" Text="{Binding ConflictText}"/>
+                                <WrapPanel ItemSpacing="8" LineSpacing="8">
+                                    <Button Classes="btn sm" Content="Keep mine" Command="{Binding KeepMineCommand}"/>
+                                    <Button Classes="btn sm" Content="Take the agent's" Command="{Binding TakeAgentCommand}"/>
+                                    <Button Classes="btn sm txt" Content="Compare" Command="{Binding CompareCommand}"/>
+                                </WrapPanel>
+                            </StackPanel>
+                            <StackPanel IsVisible="{Binding HasConcern}" Spacing="10">
+                                <TextBlock Classes="wrap err small" Text="{Binding ConcernText}" AutomationProperties.LiveSetting="Polite"/>
+                                <WrapPanel ItemSpacing="8" LineSpacing="8">
+                                    <Button Classes="btn sm" Content="Approve anyway" Command="{Binding ApproveAnywayCommand}"/>
+                                    <Button Classes="btn sm txt" Content="Not now" Command="{Binding KeepOpenCommand}"/>
+                                </WrapPanel>
+                            </StackPanel>
+                            <WrapPanel ItemSpacing="8" LineSpacing="8">
+                                <Button Classes="btn pri" Content="Send to the agents" IsVisible="{Binding CanSendFindings}" Command="{Binding SendFindingsCommand}"/>
+                                <Button Classes="btn" Content="Check again" IsVisible="{Binding CanRerun}" Command="{Binding RerunCommand}"/>
+                            </WrapPanel>
+                            <StackPanel IsVisible="{Binding ShowsReview}" Spacing="10">
+                                <StackPanel IsVisible="{Binding IsFixing}" Spacing="6">
+                                    <TextBlock Classes="dim3 tiny med" Text="What should change?"/>
+                                    <TextBox Classes="multi" Text="{Binding FixText}" TextWrapping="Wrap" MinHeight="64" MaxHeight="160" AutomationProperties.Name="What should change?"/>
+                                </StackPanel>
+                                <WrapPanel ItemSpacing="8" LineSpacing="8" IsVisible="{Binding !HasConflict}">
+                                    <Button Classes="btn pri" Content="Approve and merge" Command="{Binding ApproveCommand}"/>
+                                    <Button Classes="btn" Command="{Binding RequestFixCommand}" AutomationProperties.Name="Request a fix">
+                                        <Panel><TextBlock Text="Request a fix" IsVisible="{Binding !IsFixing}"/><TextBlock Text="Send to agent" IsVisible="{Binding IsFixing}"/></Panel>
+                                    </Button>
+                                    <Button Classes="btn txt danger" Command="{Binding RejectCommand}" AutomationProperties.Name="Reject">
+                                        <Panel><TextBlock Text="Reject" IsVisible="{Binding !IsConfirmingReject}"/><TextBlock Text="Delete its work?" IsVisible="{Binding IsConfirmingReject}"/></Panel>
+                                    </Button>
+                                </WrapPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border DockPanel.Dock="Top" Classes="hb" IsVisible="{Binding HasFiles}">
+                        <ScrollViewer MaxHeight="220">
+                            <ItemsControl ItemsSource="{Binding Files}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:FileViewModel">
+                                        <Button Classes="row" Classes.current="{Binding IsCurrent}" Padding="20,9" ToolTip.Tip="{Binding Path}" AutomationProperties.Name="{Binding Path}"
+                                                Command="{Binding $parent[UserControl].((vm:SideViewModel)DataContext).PickFileCommand}" CommandParameter="{Binding}">
+                                            <DockPanel><StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="10" Margin="12,0,0,0"><TextBlock Classes="mono add" Text="{Binding Added}"/><TextBlock Classes="mono err" Text="{Binding Deleted}"/></StackPanel><TextBlock Classes="mono" TextTrimming="PathSegmentEllipsis" Text="{Binding Path}"/></DockPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Border>
+                    <!-- What a role found, above its changes if it has any -->
+                    <ScrollViewer DockPanel.Dock="Top" IsVisible="{Binding HasReport}" MaxHeight="{Binding ReportHeight}"><c:MarkdownView Margin="20,20,20,24" Text="{Binding Report}"/></ScrollViewer>
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" Padding="0,10">
+                        <ItemsControl ItemsSource="{Binding Lines}">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:DiffRow">
+                                    <Border Classes.addline="{Binding IsAdd}" Classes.delline="{Binding IsDelete}">
+                                        <Grid ColumnDefinitions="44,18,Auto">
+                                            <TextBlock Classes="mono dim3" Text="{Binding Number}" TextAlignment="Right" Margin="0,0,10,0" LineHeight="21"/>
+                                            <TextBlock Grid.Column="1" Classes="mono" Classes.add="{Binding IsAdd}" Classes.err="{Binding IsDelete}" Text="{Binding Sign}" LineHeight="21"/>
+                                            <TextBlock Grid.Column="2" Classes="mono" Text="{Binding Text}" LineHeight="21" Margin="0,0,20,0"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+
+                <Panel IsVisible="{Binding Tab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Plan}">
+                    <TextBlock Classes="dim wrap" Margin="20,24" IsVisible="{Binding NoTask}" Text="Pick a subtask in the conversation to see its plan and contract."/>
+                    <ScrollViewer IsVisible="{Binding HasTask}">
+                        <StackPanel Margin="20,24">
+                            <StackPanel Orientation="Horizontal" Spacing="14" Margin="0,0,0,22" DataContext="{Binding Task}">
+                                <c:ShapeView Shape="{Binding AgentShape, FallbackValue=circle}" Width="44" Height="44"/>
+                                <StackPanel><SelectableTextBlock Classes="h3" Text="{Binding Id}"/><TextBlock Classes="dim small" Text="{Binding Route}"/></StackPanel>
+                            </StackPanel>
+                            <ItemsControl ItemsSource="{Binding Facts}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:Fact">
+                                        <Border Classes="hr" Padding="0,10"><Grid ColumnDefinitions="104,*"><TextBlock Classes="dim3 small" Text="{Binding Name}"/><SelectableTextBlock Grid.Column="1" Classes="mono wrap" Text="{Binding Value}"/></Grid></Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Border Classes="hr" Padding="0,18,0,8"><TextBlock Classes="h4" Text="Instruction"/></Border>
+                            <SelectableTextBlock Classes="wrap dim" Text="{Binding Instruction}" LineHeight="21" Margin="0,0,0,18"/>
+                            <Border Classes="hr" Padding="0,18,0,8"><TextBlock Classes="h4" Text="Contract"/></Border>
+                            <Border Classes="code"><SelectableTextBlock Classes="mono wrap" Text="{Binding Contract}" LineHeight="21"/></Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Panel>
+
+                <Panel IsVisible="{Binding Tab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Log}">
+                    <TextBlock Classes="dim wrap" Margin="20,24" IsVisible="{Binding NoTask}" Text="Pick a subtask in the conversation to follow its log."/>
+                    <ScrollViewer IsVisible="{Binding HasTask}"><SelectableTextBlock Classes="mono wrap" Margin="20,18" LineHeight="22" DataContext="{Binding Task}" Text="{Binding Log, FallbackValue=''}"/></ScrollViewer>
+                </Panel>
+            </Panel>
+        </DockPanel>
+    </Border>
+</UserControl>

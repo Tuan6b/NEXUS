@@ -47,7 +47,9 @@ public static class SubTaskDeserializer
                     s.Module,
                     s.Instruction,
                     s.OwnsFiles?.ToArray() ?? Array.Empty<string>(),
-                    s.DependsOn?.ToArray() ?? Array.Empty<string>());
+                    s.DependsOn?.ToArray() ?? Array.Empty<string>(),
+                    s.Worker.ValueKind is JsonValueKind.String or JsonValueKind.Number ? s.Worker.ToString() : null,
+                    s.Interface.ValueKind switch { JsonValueKind.Undefined or JsonValueKind.Null => "", JsonValueKind.String => s.Interface.GetString()!, _ => s.Interface.GetRawText() });
             })
             .ToList();
     }
@@ -71,5 +73,11 @@ public static class SubTaskDeserializer
 
         [JsonPropertyName("depends_on")]
         public List<string>? DependsOn { get; set; }
+
+        [JsonPropertyName("worker")] // a number from the team list; models also send it as text
+        public JsonElement Worker { get; set; }
+
+        [JsonPropertyName("interface")] // text, but models like to make a list of it
+        public JsonElement Interface { get; set; }
     }
 }

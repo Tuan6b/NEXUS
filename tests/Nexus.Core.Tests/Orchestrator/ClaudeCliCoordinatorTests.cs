@@ -114,7 +114,7 @@ public class ClaudeCliCoordinatorTests
 
         var result = await sut.GenerateContractAsync(subTask, default);
 
-        Assert.Equal("auth", result.Module);
+        Assert.Equal("auth", result!.Module);
         Assert.Equal("src/main/java/IAuthService.java", result.InterfacePath);
     }
 

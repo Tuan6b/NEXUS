@@ -47,7 +47,7 @@ public sealed class ShadowRepo
     {
         var infoDir = Path.Combine(ShadowGitDir, "info");
         Directory.CreateDirectory(infoDir);
-        return File.WriteAllTextAsync(Path.Combine(infoDir, "exclude"), "/target/\n/opencode.json\n", ct);
+        return File.WriteAllTextAsync(Path.Combine(infoDir, "exclude"), "/target/\n/opencode.json\nnode_modules/\n__pycache__/\n.venv/\n", ct);
     }
 
     // UC-07 Reject / post-merge cleanup: drop the worktree and its branch so the same

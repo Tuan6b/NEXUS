@@ -81,6 +81,7 @@ public sealed class WorktreeMergerTests : IAsyncDisposable
     public async Task MergeAsync_NoFiles_DoesNotCommit()
     {
         await InitRepoWithCommit(_projectRoot);
+        await InitRepoWithCommit(_worktree);
         var baseHash = await GetHeadHash(_projectRoot);
 
         await WorktreeMerger.MergeAsync(

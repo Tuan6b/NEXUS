@@ -1,0 +1,293 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Nexus.App.ViewModels"
+             xmlns:c="using:Nexus.App.Controls"
+             x:Class="Nexus.App.Views.WorkView" x:DataType="vm:MainWindowViewModel">
+    <DockPanel>
+        <!-- Session header -->
+        <Border DockPanel.Dock="Top" Classes="hb" Height="60" IsVisible="{Binding IsSession}" ZIndex="20">
+            <DockPanel Margin="24,0,16,0">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <StackPanel Name="ActionSplit" Orientation="Horizontal" Spacing="2" Margin="0,0,6,0">
+                        <Button Classes="btn sm left" Command="{Binding MainAction.Run}" AutomationProperties.Name="{Binding MainAction.Name}">
+                            <StackPanel Orientation="Horizontal" Spacing="8"><c:Icon Data="{StaticResource I.Play}" Width="15" Height="15"/><TextBlock Text="{Binding MainAction.Name}" VerticalAlignment="Center"/></StackPanel>
+                        </Button>
+                        <Button Classes="btn sm right" Command="{Binding ToggleActionMenuCommand}" AutomationProperties.Name="Choose another action"><c:Icon Data="{StaticResource I.Down}" Width="15" Height="15"/></Button>
+                    </StackPanel>
+                    <Button Classes="ib" Command="{Binding ArchiveCommand}" ToolTip.Tip="Archive session" AutomationProperties.Name="Archive session"><c:Icon Data="{StaticResource I.Box}"/></Button>
+                    <Button Classes="ib" Classes.on="{Binding IsTerminalVisible}" Command="{Binding ToggleTerminalCommand}" ToolTip.Tip="Terminal (Ctrl `)" AutomationProperties.Name="Toggle terminal"><c:Icon Data="{StaticResource I.Term}"/></Button>
+                    <Button Classes="ib" Classes.on="{Binding IsSideVisible}" Command="{Binding ToggleSideCommand}" ToolTip.Tip="Changes and plan (Ctrl Shift D)" AutomationProperties.Name="Toggle changes and plan"><c:Icon Data="{StaticResource I.Panel}"/></Button>
+                </StackPanel>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBox Name="TitleBox" Classes="bare" Text="{Binding Current.Title, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" LetterSpacing="-0.15" AutomationProperties.Name="Session name"/>
+                    <TextBlock Classes="cut dim3 tiny" Text="{Binding Current.Where}"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Terminals: real shells in the session's folder -->
+        <Border DockPanel.Dock="Bottom" Classes="hr" Height="236" Background="{DynamicResource S1}" IsVisible="{Binding IsTerminalVisible}">
+            <DockPanel>
+                <Border DockPanel.Dock="Top" Classes="hb" Padding="24,0,12,0">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Classes="ib tinybtn" Command="{Binding NewTerminalCommand}" ToolTip.Tip="New terminal" AutomationProperties.Name="New terminal"><c:Icon Data="{StaticResource I.Plus}"/></Button>
+                            <Button Classes="ib tinybtn" Command="{Binding ToggleTerminalCommand}" ToolTip.Tip="Hide terminal" AutomationProperties.Name="Hide terminal"><c:Icon Data="{StaticResource I.Down}"/></Button>
+                        </StackPanel>
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding CurrentTerminals}">
+                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="14"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:TerminalTab">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Classes="tab" Height="40" FontSize="13" Content="{Binding Name}" Classes.on="{Binding IsCurrent}" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).PickTerminalCommand}" CommandParameter="{Binding}"/>
+                                            <Button Classes="ib tinybtn" Width="24" Height="24" ToolTip.Tip="End this terminal" AutomationProperties.Name="End this terminal" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).CloseTerminalCommand}" CommandParameter="{Binding}"><c:Icon Data="{StaticResource I.X}" Width="12" Height="12"/></Button>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Border>
+                <Panel Name="TerminalHost" Margin="24,10,12,6"/>
+            </DockPanel>
+        </Border>
+
+        <Panel Name="Stage" ClipToBounds="True">
+            <!-- Home -->
+            <Panel IsVisible="{Binding IsHome}">
+                <c:SceneView IsVisible="{Binding IsHome}" IsHitTestVisible="False" Scene="{Binding Background}" Shape="{Binding Composer.AgentShape}"
+                             Line="{DynamicResource Line2}" Ink="{DynamicResource Ink3}" Ground="{DynamicResource Bg}"/>
+                <Button Classes="btn sm" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,20,20" Background="{DynamicResource Bg}"
+                        Content="{Binding BackgroundName}" ToolTip.Tip="Change background" AutomationProperties.Name="Change background" Command="{Binding NextBackgroundCommand}"/>
+                <ScrollViewer Name="NeedsPane" HorizontalAlignment="Left" Width="520" IsVisible="{Binding HasNeeds}">
+                    <StackPanel Margin="0,0,0,24">
+                        <TextBlock Classes="h4" Text="Needs you" Margin="0,12"/>
+                        <ItemsControl ItemsSource="{Binding Needs}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:SessionViewModel">
+                                    <Border Classes="hr">
+                                        <Button Classes="row" Padding="2,13,8,13" AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding Status}" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}">
+                                            <DockPanel><c:ShapeView Shape="{Binding Shape}" Classes.wait="{Binding IsWait}" Width="18" Height="18" Margin="0,0,12,0"/><TextBlock DockPanel.Dock="Right" Classes="dim small" Text="{Binding Status}" Margin="12,0,0,0"/><TextBlock Classes="cut med" Text="{Binding Title}"/></DockPanel>
+                                        </Button>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Border Classes="hr"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Panel>
+
+            <!-- Transcript -->
+            <ScrollViewer Name="Transcript" IsVisible="{Binding IsSession}" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel MaxWidth="712" Margin="24,32,24,210" Spacing="24" DataContext="{Binding Current}" x:DataType="vm:SessionViewModel">
+                    <ItemsControl ItemsSource="{Binding Messages}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="22"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MessageViewModel">
+                                <Panel Classes="msg" Classes.last="{Binding IsLast}" Background="Transparent">
+                                    <StackPanel IsVisible="{Binding IsUser}">
+                                        <Border HorizontalAlignment="Right" MaxWidth="598" Background="{DynamicResource S2}" CornerRadius="16,3,16,16" Padding="16,12">
+                                            <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="21"/>
+                                        </Border>
+                                        <StackPanel Classes="acts" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,0,-22">
+                                            <Button Classes="act" Content="Edit" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).EditMessageCommand}" CommandParameter="{Binding}"/>
+                                            <Button Classes="act" Content="Copy" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).CopyCommand}" CommandParameter="{Binding}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <Grid IsVisible="{Binding IsBot}" ColumnDefinitions="34,*">
+                                        <c:ShapeView Shape="{Binding Shape}" Width="24" Height="24" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,-2,0,0"/>
+                                        <StackPanel Grid.Column="1">
+                                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,5"><TextBlock Classes="small" FontWeight="SemiBold" Text="{Binding Who}"/><TextBlock Classes="dim3 small" Text="{Binding Via}"/></StackPanel>
+                                            <c:MarkdownView Text="{Binding Text}"/>
+                                            <StackPanel Classes="acts" Orientation="Horizontal" Margin="-8,2,0,-22">
+                                                <Button Classes="act" Content="Copy" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).CopyCommand}" CommandParameter="{Binding}"/>
+                                                <Button Classes="act" Content="Try again" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).RetryCommand}" CommandParameter="{Binding}"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <StackPanel IsVisible="{Binding IsTools}" Margin="34,0,0,0">
+                                        <Button Classes="row" Padding="6,8" CornerRadius="3" AutomationProperties.Name="{Binding ToolSummary}" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).ToggleToolsCommand}" CommandParameter="{Binding}">
+                                            <DockPanel><c:Icon Data="{StaticResource I.List}" Width="15" Height="15" Margin="0,0,10,0"/><TextBlock Classes="dim small cut" Text="{Binding ToolSummary}"/></DockPanel>
+                                        </Button>
+                                        <Border Classes="vl" IsVisible="{Binding IsOpen}" Margin="13,2,0,0" Padding="18,4,0,4"><SelectableTextBlock Classes="mono dim wrap" LineHeight="22" Text="{Binding ToolLines}"/></Border>
+                                    </StackPanel>
+
+                                    <DockPanel IsVisible="{Binding IsNote}" Margin="34,0,0,0">
+                                        <c:ShapeView Classes="idle" Width="8" Height="8" VerticalAlignment="Top" Margin="3,6,14,0"/>
+                                        <SelectableTextBlock Classes="dim small wrap" Text="{Binding Text}"/>
+                                    </DockPanel>
+
+                                    <Grid IsVisible="{Binding IsError}" ColumnDefinitions="34,*">
+                                        <c:ShapeView Shape="burst" Classes="fail" Width="20" Height="20" VerticalAlignment="Top" HorizontalAlignment="Left"/>
+                                        <StackPanel Grid.Column="1">
+                                            <SelectableTextBlock Classes="wrap" Text="{Binding Text}" LineHeight="21"/>
+                                            <Button Classes="btn sm" Margin="0,12,0,0" HorizontalAlignment="Left" IsVisible="{Binding Fix, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Content="{Binding Fix}" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).FixCommand}" CommandParameter="{Binding}"/>
+                                            <Button Classes="act" Margin="-8,2,0,-6" IsVisible="{Binding CanRetry}" Content="Try again" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).RetryCommand}" CommandParameter="{Binding}"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- A Task-mode run and its subtasks -->
+                                    <StackPanel IsVisible="{Binding IsRun}" Margin="34,0,0,0">
+                                        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,10"><TextBlock Classes="small" FontWeight="SemiBold" Text="Plan"/><TextBlock Classes="dim3 small" Text="{Binding RunState}"/></StackPanel>
+                                        <Border Classes="hr"/>
+                                        <ItemsControl ItemsSource="{Binding Tasks}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:TaskViewModel">
+                                                    <Button Classes="row line" AutomationProperties.Name="{Binding Name}" AutomationProperties.HelpText="{Binding State}" Classes.current="{Binding IsCurrent}" Padding="10,11" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).PickTaskCommand}" CommandParameter="{Binding}">
+                                                        <Grid ColumnDefinitions="32,*,Auto,118">
+                                                            <c:ShapeView Shape="{Binding Shape}" Classes.wait="{Binding IsWait}" Classes.fail="{Binding IsFail}" Classes.idle="{Binding IsIdle}" Classes.merged="{Binding IsMerged}" Width="20" Height="20" HorizontalAlignment="Left"/>
+                                                            <StackPanel Grid.Column="1"><TextBlock Classes="cut med" LineHeight="20" Text="{Binding Name}"/><TextBlock Classes="cut dim3" FontSize="12.5" LineHeight="18" Text="{Binding Route}"/></StackPanel>
+                                                            <ProgressBar Grid.Column="2" Width="84" Margin="12,0" Value="{Binding Percent}" IsVisible="{Binding IsRunning}"/>
+                                                            <TextBlock Grid.Column="3" Classes="dim small" TextAlignment="Right" VerticalAlignment="Center" Text="{Binding State}"/>
+                                                        </Grid>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Panel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- An agent asks before it acts -->
+                    <Border IsVisible="{Binding HasAsk}" Margin="34,0,0,0" BorderBrush="{DynamicResource Line2}" BorderThickness="1" CornerRadius="3,20,3,3" Padding="18,16">
+                        <StackPanel>
+                            <TextBlock FontWeight="SemiBold" Text="{Binding AskTitle}"/>
+                            <TextBlock Classes="err small wrap" Margin="0,4,0,0" Text="{Binding AskWhy}" IsVisible="{Binding AskWhy, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                            <Border Background="{DynamicResource S1}" Margin="0,8,0,14" Padding="12,9"><ScrollViewer MaxHeight="180"><SelectableTextBlock Classes="mono wrap" Text="{Binding Ask.Detail, FallbackValue=''}"/></ScrollViewer></Border>
+                            <WrapPanel ItemSpacing="8" LineSpacing="8">
+                                <Button Classes="btn sm" Classes.pri="{Binding !IsGuardAsk}" Content="Allow once" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).AllowOnceCommand}" CommandParameter="{Binding}"/>
+                                <Button Classes="btn sm txt" Content="Always allow in this project" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).AllowAlwaysCommand}" CommandParameter="{Binding}"/>
+                                <Button Classes="btn sm" Classes.txt="{Binding !IsGuardAsk}" Classes.pri="{Binding IsGuardAsk}" Content="Deny" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).DenyCommand}" CommandParameter="{Binding}"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel IsVisible="{Binding IsTurnRunning}" Orientation="Horizontal" Spacing="14">
+                        <c:ShapeView Shape="run" Width="20" Height="20"/><TextBlock Classes="dim small" Text="Working" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- The message box travels between the two screens -->
+            <StackPanel Name="Dock" HorizontalAlignment="Left" VerticalAlignment="Bottom" DataContext="{Binding Composer}" x:DataType="vm:ComposerViewModel">
+                <TextBlock Name="Headline" Text="What should the agents build?" FontSize="54" FontWeight="SemiBold" LetterSpacing="-2.05" TextWrapping="Wrap" Margin="0,0,0,24"/>
+                <c:Glass Name="Slab" CornerRadius="4,4,32,4" Tint="{DynamicResource GlassTint}" Edge="{DynamicResource Line2}">
+                    <StackPanel>
+                        <TextBox Name="Ask" Classes="bare multi" TextWrapping="Wrap" FontSize="16" LineHeight="24" Margin="20,18,20,6" MaxHeight="220" MinHeight="54"
+                                 Text="{Binding Draft}" PlaceholderText="{Binding Placeholder}" AutomationProperties.Name="Message"/>
+                        <ItemsControl ItemsSource="{Binding Files}" IsVisible="{Binding HasFiles}" Margin="16,0">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="4"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Button Classes="act" ToolTip.Tip="Remove" AutomationProperties.Name="Remove attached file" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).Composer.RemoveFileCommand}" CommandParameter="{Binding}">
+                                        <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Classes="mono" MaxWidth="300" TextTrimming="PathSegmentEllipsis" Text="{Binding}"/><c:Icon Data="{StaticResource I.X}" Width="11" Height="11"/></StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <DockPanel Margin="12,6,12,12">
+                            <Button DockPanel.Dock="Right" Classes="send" Command="{Binding SendCommand}" ToolTip.Tip="{Binding SendLabel}" AutomationProperties.Name="{Binding SendLabel}" Margin="8,0,0,0">
+                                <Panel><c:ShapeView Shape="{Binding SendShape}"/><c:Icon Data="{StaticResource I.Up}" IsVisible="{Binding IsIdle}"/><c:Icon Data="{StaticResource I.Stop}" IsVisible="{Binding IsBusy}"/></Panel>
+                            </Button>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="7" ToolTip.Tip="Context used" IsVisible="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).IsSession}">
+                                    <ProgressBar Width="34" Value="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).Current.ContextPercent, FallbackValue=0}" VerticalAlignment="Center"/>
+                                    <TextBlock Classes="dim small" VerticalAlignment="Center" Text="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).Current.ContextLabel, FallbackValue=''}"/>
+                                </StackPanel>
+                                <ComboBox Classes="pick" ItemsSource="{x:Static vm:ComposerViewModel.PermissionNames}" SelectedIndex="{Binding Permission}" ToolTip.Tip="What the agent may do without asking" AutomationProperties.Name="Permissions"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button Classes="ib" Command="{Binding AttachFilesCommand}" ToolTip.Tip="Attach files" AutomationProperties.Name="Attach files"><c:Icon Data="{StaticResource I.Clip}"/></Button>
+                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                    <RadioButton Classes="seg" GroupName="mode" Content="Task" IsChecked="{Binding IsTask}" ToolTip.Tip="Split into subtasks that agents build in parallel"/>
+                                    <RadioButton Classes="seg" GroupName="mode" Content="Chat" IsChecked="{Binding !IsTask}" ToolTip.Tip="Talk to one agent"/>
+                                </StackPanel>
+                                <Button Name="AgentButton" AutomationProperties.Name="Agent and model" AutomationProperties.HelpText="{Binding AgentName}" Classes="btn txt sm" Padding="10,0" Command="{Binding ToggleAgentMenuCommand}" ToolTip.Tip="Agent and model (Ctrl Shift I)">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <c:ShapeView Shape="{Binding AgentShape}" Width="20" Height="20"/><TextBlock Classes="cut" MaxWidth="130" Text="{Binding AgentName}" VerticalAlignment="Center"/><TextBlock Classes="dim3 cut" FontWeight="Normal" MaxWidth="150" Text="{Binding ModelLabel}" VerticalAlignment="Center"/><TextBlock Classes="dim3" FontWeight="Normal" Text="{Binding TeamLabel}" IsVisible="{Binding TeamLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Classes="inner" Padding="10,6,56,6" IsVisible="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).IsHome}">
+                            <Panel>
+                                <Button Classes="btn txt sm" HorizontalAlignment="Left" IsVisible="{Binding !HasProject}" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).OpenFolderCommand}" AutomationProperties.Name="Open a project folder to start">
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><c:Icon Data="{StaticResource I.Folder}" Width="16" Height="16"/><TextBlock Text="Open a project folder to start" VerticalAlignment="Center"/></StackPanel>
+                                </Button>
+                                <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding HasProject}">
+                                    <ComboBox Classes="pick" ItemsSource="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).Projects}" SelectedItem="{Binding Project}" AutomationProperties.Name="Project"/>
+                                    <ComboBox Classes="pick" ItemsSource="{x:Static vm:ComposerViewModel.WhereNames}" SelectedIndex="{Binding Where}" IsEnabled="{Binding CanWorktree}" AutomationProperties.Name="Where it runs"/>
+                                    <ComboBox Classes="pick" ItemsSource="{Binding Bases}" SelectedItem="{Binding Base}" ToolTip.Tip="Branch to start from" AutomationProperties.Name="Base branch">
+                                        <ComboBox.IsVisible><MultiBinding Converter="{x:Static BoolConverters.And}"><Binding Path="NewWorktree"/><Binding Path="CanWorktree"/></MultiBinding></ComboBox.IsVisible>
+                                    </ComboBox>
+                                    <ComboBox Classes="pick" ItemsSource="{Binding Environments}" SelectedItem="{Binding Environment}" ToolTip.Tip="Environment" AutomationProperties.Name="Environment"/>
+                                </StackPanel>
+                            </Panel>
+                        </Border>
+                    </StackPanel>
+                </c:Glass>
+            </StackPanel>
+
+            <!-- Menus: in the window, not in a popup, so the glass has something to refract -->
+            <Border Name="MenuBackdrop" Background="Transparent" IsVisible="False"/>
+            <c:Glass Name="AgentMenu" Width="380" HorizontalAlignment="Left" VerticalAlignment="Bottom" CornerRadius="4,18,4,4" Tint="{DynamicResource GlassTint}" Edge="{DynamicResource Line2}"
+                     DataContext="{Binding Composer}" x:DataType="vm:ComposerViewModel" IsVisible="{Binding IsAgentMenuOpen}">
+                <DockPanel Margin="6">
+                    <Border DockPanel.Dock="Bottom" Classes="inner" Margin="0,6,0,0" Padding="0,6,0,0">
+                        <StackPanel>
+                            <DockPanel Margin="10,4,4,6">
+                                <Button DockPanel.Dock="Right" Classes="btn sm" Content="Use" Command="{Binding UseCustomModelCommand}" Margin="8,0,0,0"/>
+                                <TextBox Classes="mono" MinHeight="34" Padding="10,7" Text="{Binding CustomModel}" PlaceholderText="Another model id" AutomationProperties.Name="Another model id"/>
+                            </DockPanel>
+                            <Button Classes="row" Command="{Binding OpenTeamCommand}" AutomationProperties.Name="Team and roles" AutomationProperties.HelpText="{Binding TeamText}"><DockPanel><c:Icon Data="{StaticResource I.Sliders}" Margin="0,0,12,0"/><TextBlock Classes="dim" Text="Team and roles" VerticalAlignment="Center"/><TextBlock Classes="dim3 small cut" TextAlignment="Right" VerticalAlignment="Center" Margin="14,0,0,0" Text="{Binding TeamText}"/></DockPanel></Button>
+                            <Button Classes="row" Command="{Binding ConnectProviderCommand}" AutomationProperties.Name="Connect a provider"><StackPanel Orientation="Horizontal" Spacing="12"><c:Icon Data="{StaticResource I.Plus}"/><TextBlock Classes="dim" Text="Connect a provider" VerticalAlignment="Center"/></StackPanel></Button>
+                        </StackPanel>
+                    </Border>
+                    <ScrollViewer MaxHeight="340">
+                        <ItemsControl ItemsSource="{Binding AgentGroups}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:AgentGroup">
+                                    <StackPanel>
+                                        <TextBlock Classes="dim3 tiny med" Margin="10,10,10,4" Text="{Binding Name}"/>
+                                        <ItemsControl ItemsSource="{Binding Items}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:AgentChoice">
+                                                    <Button Classes="row" Classes.current="{Binding IsCurrent}" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).Composer.PickAgentCommand}" CommandParameter="{Binding}" AutomationProperties.Name="{Binding Name}" AutomationProperties.HelpText="{Binding ModelLabel}">
+                                                        <DockPanel><c:ShapeView Shape="{Binding Shape}" Classes.idle="{Binding !IsReady}" Width="22" Height="22" Margin="0,0,12,0"/><TextBlock Classes="med" Text="{Binding Name}" VerticalAlignment="Center"/><TextBlock Classes="mono dim cut" Margin="14,0,0,0" TextAlignment="Right" VerticalAlignment="Center" Text="{Binding ModelLabel}"/></DockPanel>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </c:Glass>
+
+            <c:Glass Name="ActionMenu" Width="290" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-8,130,0" CornerRadius="4,18,4,4" Tint="{DynamicResource GlassTint}" Edge="{DynamicResource Line2}" IsVisible="{Binding IsActionMenuOpen}">
+                <ItemsControl Margin="6" ItemsSource="{Binding Actions}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SessionAction">
+                            <Button Classes="row" Command="{Binding Run}" AutomationProperties.Name="{Binding Name}"><DockPanel><TextBlock Text="{Binding Name}" VerticalAlignment="Center"/><TextBlock Classes="mono dim3 cut" TextAlignment="Right" Margin="14,0,0,0" VerticalAlignment="Center" Text="{Binding Detail}"/></DockPanel></Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </c:Glass>
+
+            <c:Glass Width="400" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,16,24,0" CornerRadius="4,18,4,4" Tint="{DynamicResource GlassTint}" Edge="{DynamicResource Line2}" IsVisible="{Binding IsConfirmingPr}">
+                <StackPanel Margin="20,18" Spacing="12">
+                    <TextBlock Classes="h4" FontSize="15" Text="Push and open a pull request?"/>
+                    <TextBlock Classes="dim wrap" Text="Commits what is left, pushes this session's branch to the remote and opens a pull request with GitHub CLI. Anyone with access to the repository will see it."/>
+                    <StackPanel Orientation="Horizontal" Spacing="8"><Button Classes="btn sm pri" Content="Push and open" Command="{Binding ConfirmPrCommand}"/><Button Classes="btn sm txt" Content="Cancel" Command="{Binding CancelPrCommand}"/></StackPanel>
+                </StackPanel>
+            </c:Glass>
+        </Panel>
+    </DockPanel>
+</UserControl>

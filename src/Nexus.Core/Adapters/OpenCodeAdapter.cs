@@ -1,26 +1,35 @@
 using System.Diagnostics;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Nexus.Core.Domain;
+using Nexus.Core.Guard;
+using Nexus.Core.Providers;
+using Nexus.Core.Workspace;
 
 namespace Nexus.Core.Adapters;
 
 // UC-02: real worker adapter for opencode (doc §4.9 — "Free: opencode + DeepSeek V3").
 // Spawns `opencode run --agent build "<prompt>"` — deliberately NOT `serve` + `run --attach`
-// (noted bug #13851). opencode's `run` has no per-invocation MCP flag: MCP servers are only
-// read from a project config file, so this adapter merges (never overwrites) an entry into
-// <worktree>/opencode.json before spawning.
+// (noted bug #13851).
 public sealed class OpenCodeAdapter : IAgentAdapter
 {
     private readonly WorkerReportBridge _bridge;
     private readonly int _mcpPort;
     private readonly string? _model;
+    private readonly ConnectedProvider? _provider;
+    private readonly ToolGuard? _guard;
+    private readonly IReadOnlyDictionary<string, string> _secrets;
 
-    public string Type => "opencode";
-    public AgentSource Source => AgentSource.Cli;
+    // An API worker is OpenCode driving that provider's model: same tools, same MCP reporting,
+    // same scope and quality checks as any other worker.
+    public string Type => _provider is null ? "opencode" : AgentRef.ApiPrefix + _provider.Id;
+    public AgentSource Source => _provider is null ? AgentSource.Cli : AgentSource.Api;
 
-    public OpenCodeAdapter(WorkerReportBridge bridge, int mcpPort, string? model = null)
+    public OpenCodeAdapter(WorkerReportBridge bridge, int mcpPort, string? model = null,
+        ConnectedProvider? provider = null, IReadOnlyDictionary<string, string>? secrets = null, ToolGuard? guard = null)
     {
+        _guard = guard;
+        _provider = provider;
+        _secrets = secrets ?? new Dictionary<string, string>();
         _bridge = bridge;
         _mcpPort = mcpPort;
         _model = model;
@@ -31,7 +40,8 @@ public sealed class OpenCodeAdapter : IAgentAdapter
     public async Task<AgentRunResult> RunAsync(AgentTask task, CancellationToken ct)
     {
         Directory.CreateDirectory(task.WorktreePath);
-        await WriteMcpConfigAsync(task.WorktreePath, _mcpPort, ct);
+        var role = Roles.Get(task.Role);
+        using var watch = _guard?.Watch(Type, task.TaskId, task.WorktreePath, alone: true);
 
         var psi = new ProcessStartInfo
         {
@@ -39,54 +49,51 @@ public sealed class OpenCodeAdapter : IAgentAdapter
             WorkingDirectory = task.WorktreePath,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8, // not the console code page
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        // OpenCode believes an inherited PWD over its real folder and would write outside the worktree.
+        psi.Environment["PWD"] = task.WorktreePath;
         psi.ArgumentList.Add("run");
         psi.ArgumentList.Add("--agent");
         psi.ArgumentList.Add("build");
-        if ((task.Model ?? _model) is { Length: > 0 } model)
+        psi.ArgumentList.Add("--format");
+        psi.ArgumentList.Add("json");
+        // Keys travel only in the child's environment; the config refers to them by name.
+        foreach (var (name, value) in _secrets) psi.Environment[name] = value;
+        var chosen = task.Model ?? _model ?? _provider?.Models.FirstOrDefault();
+        if (chosen is { Length: > 0 } model)
         {
             psi.ArgumentList.Add("--model");
-            psi.ArgumentList.Add(model);
+            psi.ArgumentList.Add(_provider is null ? model : $"{_provider.Id}/{model}");
         }
         psi.ArgumentList.Add(WorkerPrompt.Build(task));
 
-        return await CliWorkerRunner.RunAsync(psi, task, _bridge, ct);
+        var config = Config(role, _mcpPort, _provider);
+        _guard?.AddToOpenCode(psi, config, watch);
+        psi.Environment["OPENCODE_CONFIG_CONTENT"] = config.ToJsonString();
+        // OpenCode has web search only with this switch. The queries go to Exa, its search service.
+        if (role.Tools.Contains("WebSearch")) psi.Environment["OPENCODE_ENABLE_EXA"] = "1";
+
+        return await CliWorkerRunner.RunAsync(psi, task, _bridge, watch, ct);
     }
 
-    // Merges (does not overwrite) an MCP server entry into the worktree's opencode.json, per
-    // opencode's documented remote-MCP config schema. Internal (not private) so it's
+    // Passed inline (OPENCODE_CONFIG_CONTENT), which wins over the project's own config: nothing is
+    // written into the worktree, so an agent can't loosen its own limits either. Internal so it's
     // directly unit-testable without spawning the real opencode CLI.
-    internal static async Task WriteMcpConfigAsync(string worktreePath, int port, CancellationToken ct)
+    internal static JsonObject Config(Role role, int port, ConnectedProvider? provider)
     {
-        var configPath = Path.Combine(worktreePath, "opencode.json");
-
-        JsonObject root;
-        if (File.Exists(configPath))
+        var root = new JsonObject
         {
-            var existing = await File.ReadAllTextAsync(configPath, ct);
-            root = JsonNode.Parse(existing) as JsonObject ?? new JsonObject();
-        }
-        else
-        {
-            root = new JsonObject();
-        }
-
-        if (root["mcp"] is not JsonObject mcp)
-        {
-            mcp = new JsonObject();
-            root["mcp"] = mcp;
-        }
-
-        mcp["nexus"] = new JsonObject
-        {
-            ["type"] = "remote",
-            ["url"] = $"http://127.0.0.1:{port}",
-            ["enabled"] = true
+            ["permission"] = role.OpenCodePermission(),
+            ["mcp"] = new JsonObject
+            {
+                ["nexus"] = new JsonObject { ["type"] = "remote", ["url"] = $"http://127.0.0.1:{port}", ["enabled"] = true },
+            },
         };
-
-        var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-        await File.WriteAllTextAsync(configPath, json, ct);
+        if (provider is not null) root["provider"] = new JsonObject { [provider.Id] = provider.ToOpenCode() };
+        return root;
     }
 }

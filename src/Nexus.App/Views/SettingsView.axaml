@@ -1,0 +1,306 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Nexus.App.ViewModels"
+             xmlns:c="using:Nexus.App.Controls"
+             x:Class="Nexus.App.Views.SettingsView" x:DataType="vm:SettingsViewModel">
+    <UserControl.Styles>
+        <Style Selector="Border.item"><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="0,1,0,0"/><Setter Property="Padding" Value="0,14"/><Setter Property="MinHeight" Value="70"/></Style>
+        <Style Selector="Border.item > DockPanel > :is(Control)"><Setter Property="VerticalAlignment" Value="Center"/></Style>
+        <Style Selector="Border.item ComboBox, Border.item TextBox"><Setter Property="Width" Value="250"/><Setter Property="Margin" Value="16,0,0,0"/></Style>
+        <Style Selector="TextBlock.field"><Setter Property="FontWeight" Value="Medium"/><Setter Property="Margin" Value="0,0,0,6"/><Setter Property="FontSize" Value="13"/></Style>
+    </UserControl.Styles>
+    <DockPanel>
+        <Border DockPanel.Dock="Left" Classes="vr" Width="208">
+            <ScrollViewer>
+                <StackPanel Margin="0,22">
+                    <TextBlock Classes="h3" Text="Settings" Margin="20,0,20,16"/>
+                    <ItemsControl ItemsSource="{Binding AllSections}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SectionViewModel">
+                                <Button Classes="row" Classes.current="{Binding IsCurrent}" Padding="20,9" Command="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).PickSectionCommand}" CommandParameter="{Binding}" AutomationProperties.Name="{Binding Name}">
+                                    <StackPanel Orientation="Horizontal" Spacing="12"><c:ShapeView Shape="{Binding Shape}" Classes.idle="{Binding !IsCurrent}" Width="13" Height="13"/><TextBlock Classes="med" FontSize="13.5" Text="{Binding Name}"/></StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Top" Margin="28,24,28,0">
+                <DockPanel><TextBlock DockPanel.Dock="Right" Classes="dim small wrap" MaxWidth="420" TextAlignment="Right" VerticalAlignment="Center" Text="{Binding Status}" AutomationProperties.LiveSetting="Polite"/><TextBlock Classes="h2" Text="{Binding Section}"/></DockPanel>
+                <TextBlock Classes="dim wrap" Margin="0,6,0,18" MaxWidth="680" HorizontalAlignment="Left" Text="{Binding Lead}"/>
+            </StackPanel>
+
+            <Panel>
+                <!-- Providers -->
+                <DockPanel IsVisible="{Binding Section, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}">
+                    <Border DockPanel.Dock="Right" Classes="vl hr" Width="400" BorderThickness="1,1,0,0">
+                        <ScrollViewer IsVisible="{Binding HasProvider}">
+                            <StackPanel Margin="24,28" Spacing="16">
+                                <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,0,0,8">
+                                    <c:ShapeView Shape="{Binding ProviderShape}" Width="56" Height="56"/>
+                                    <StackPanel VerticalAlignment="Center"><TextBlock Classes="h3 wrap" MaxWidth="270" Text="{Binding ProviderTitle}"/><TextBlock Classes="dim small" Text="{Binding Provider.Kind, FallbackValue='Your own server'}"/></StackPanel>
+                                </StackPanel>
+                                <StackPanel IsVisible="{Binding IsCustom}"><TextBlock Classes="field" Text="Name"/><TextBox Text="{Binding CustomName}" PlaceholderText="My server" AutomationProperties.Name="Name"/></StackPanel>
+                                <StackPanel IsVisible="{Binding CanEditUrl}"><TextBlock Classes="field" Text="Base URL"/><TextBox Classes="mono" Text="{Binding BaseUrl}" PlaceholderText="http://localhost:8000/v1" AutomationProperties.Name="Base URL"/></StackPanel>
+                                <StackPanel IsVisible="{Binding IsCustom}"><TextBlock Classes="field" Text="API format"/><ComboBox ItemsSource="{x:Static vm:SettingsViewModel.FormatNames}" SelectedIndex="{Binding Format}" AutomationProperties.Name="API format"/></StackPanel>
+                                <ItemsControl ItemsSource="{Binding Fields}">
+                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="12"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SecretField"><StackPanel><TextBlock Classes="field" Text="{Binding Label}"/><TextBox Classes="mono" PasswordChar="{Binding Mask}" Text="{Binding Value}" PlaceholderText="{Binding Hint}" AutomationProperties.Name="{Binding Label}"/></StackPanel></DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <SelectableTextBlock Classes="dim small wrap" LineHeight="20" Text="{Binding ProviderNote}"/>
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !IsSignIn}">
+                                    <Button Classes="btn pri" Content="{Binding ConnectLabel}" Command="{Binding ConnectCommand}"/>
+                                    <Button Classes="btn txt danger" Content="Remove" IsVisible="{Binding Provider.IsConnected, FallbackValue=False}" Command="{Binding DisconnectCommand}"/>
+                                    <c:ShapeView Shape="run" Width="18" Height="18" IsVisible="{Binding IsConnecting}"/>
+                                </StackPanel>
+                                <SelectableTextBlock Classes="wrap small" LineHeight="20" Text="{Binding ConnectStatus}" IsVisible="{Binding ConnectStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" AutomationProperties.LiveSetting="Polite"/>
+                                <StackPanel IsVisible="{Binding !IsSignIn}">
+                                    <Border Classes="hr" Padding="0,18,0,8" Margin="0,8,0,0"><TextBlock Classes="h4" Text="Models"/></Border>
+                                    <DockPanel Margin="0,0,0,8"><Button DockPanel.Dock="Right" Classes="btn" Height="42" Content="Add" Margin="8,0,0,0" Command="{Binding AddModelCommand}"/><TextBox Classes="mono" Text="{Binding NewModel}" PlaceholderText="Model id" AutomationProperties.Name="Model id"/></DockPanel>
+                                    <ItemsControl ItemsSource="{Binding Models}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:ModelRow"><Border Classes="hb" Padding="0,10"><DockPanel><ToggleButton Theme="{StaticResource Switch}" DockPanel.Dock="Right" IsChecked="{Binding IsOn}" AutomationProperties.Name="{Binding Id}"/><TextBlock Classes="mono wrap" Text="{Binding Id}" VerticalAlignment="Center" Margin="0,0,12,0"/></DockPanel></Border></DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                    <DockPanel DockPanel.Dock="Top" Margin="28,0,28,14">
+                        <Button DockPanel.Dock="Right" Classes="btn" Height="42" Margin="10,0,0,0" Command="{Binding AddCustomCommand}" AutomationProperties.Name="Add a custom provider"><StackPanel Orientation="Horizontal" Spacing="8"><c:Icon Data="{StaticResource I.Plus}"/><TextBlock Text="Custom" VerticalAlignment="Center"/></StackPanel></Button>
+                        <ComboBox DockPanel.Dock="Right" Width="140" Margin="10,0,0,0" ItemsSource="{x:Static vm:SettingsViewModel.Kinds}" SelectedIndex="{Binding Kind}" AutomationProperties.Name="Type"/>
+                        <TextBox Text="{Binding ProviderQuery}" PlaceholderText="Search by provider or model" AutomationProperties.Name="Search providers"/>
+                    </DockPanel>
+                    <Border Classes="hr">
+                        <Panel>
+                            <TextBlock Classes="dim wrap" Margin="28,24" IsVisible="{Binding NoProviders}" Text="No match. Add it as a custom provider with its base URL."/>
+                            <ListBox Classes="flat" ItemsSource="{Binding Shown}" SelectedItem="{Binding Provider}">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ProviderRow">
+                                        <Border Classes="hb" Padding="28,10">
+                                            <Grid ColumnDefinitions="32,*,76,84">
+                                                <c:ShapeView Shape="{Binding Shape}" Classes.idle="{Binding !IsConnected}" Width="19" Height="19" HorizontalAlignment="Left"/>
+                                                <TextBlock Grid.Column="1" Classes="cut med" Text="{Binding Name}"/><TextBlock Grid.Column="2" Classes="dim small" Text="{Binding Kind}"/><TextBlock Grid.Column="3" Classes="dim3 small" TextAlignment="Right" Text="{Binding ModelsText}"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Panel>
+                    </Border>
+                </DockPanel>
+
+                <ScrollViewer IsVisible="{Binding Section, Converter={x:Static ObjectConverters.NotEqual}, ConverterParameter=Providers}">
+                    <Grid Margin="28,6,28,48"><Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="820"/></Grid.ColumnDefinitions>
+                        <!-- Coding agents -->
+                        <ItemsControl IsVisible="{Binding Section, Converter={x:Static ObjectConverters.Equal}, ConverterParameter='Coding agents'}" ItemsSource="{Binding Agents}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:AgentEntryViewModel">
+                                    <Border Classes="item">
+                                        <StackPanel Spacing="12">
+                                            <DockPanel>
+                                                <c:ShapeView Shape="{Binding Shape}" Classes.idle="{Binding !IsInstalled}" Width="26" Height="26" Margin="0,0,16,0"/>
+                                                <ToggleButton Theme="{StaticResource Switch}" DockPanel.Dock="Right" IsVisible="{Binding IsInstalled}" IsChecked="{Binding IsEnabled}" AutomationProperties.Name="{Binding DisplayName}" Command="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).FlipAgentCommand}" CommandParameter="{Binding}"/>
+                                                <Button DockPanel.Dock="Right" Classes="btn sm" Content="Install" IsVisible="{Binding CanInstall}" Command="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).InstallAgentCommand}" CommandParameter="{Binding}"/>
+                                                <StackPanel><TextBlock Classes="med" Text="{Binding DisplayName}"/><SelectableTextBlock Classes="dim small wrap" Text="{Binding State}"/></StackPanel>
+                                            </DockPanel>
+                                            <StackPanel IsVisible="{Binding IsConfirming}" Margin="42,0,0,0" Spacing="10">
+                                                <Border Classes="code"><SelectableTextBlock Classes="mono wrap" LineHeight="20" Text="{Binding ConfirmText}"/></Border>
+                                                <StackPanel Orientation="Horizontal" Spacing="8"><Button Classes="btn sm pri" Content="Install" Command="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).ConfirmInstallCommand}" CommandParameter="{Binding}"/><Button Classes="btn sm txt" Content="Cancel" Command="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).CancelInstallCommand}" CommandParameter="{Binding}"/></StackPanel>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Team and roles -->
+                        <StackPanel IsVisible="{Binding Section, Converter={x:Static ObjectConverters.Equal}, ConverterParameter='Team and roles'}">
+                            <Border Classes="item"><DockPanel><TextBox DockPanel.Dock="Right" Classes="mono" Text="{Binding CoordinatorModel}" PlaceholderText="default model" AutomationProperties.Name="Coordinator model"/><ComboBox DockPanel.Dock="Right" ItemsSource="{x:Static vm:SettingsViewModel.Coordinators}" SelectedItem="{Binding Coordinator}" Width="190" AutomationProperties.Name="Coordinator"/><StackPanel><TextBlock Classes="med" Text="Coordinator"/><TextBlock Classes="dim small wrap" Text="Splits the task and writes contracts and tests."/><TextBlock Classes="err small wrap" Text="{Binding RoleWarning}" IsVisible="{Binding RoleWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/></StackPanel></DockPanel></Border>
+                            <Border Classes="hr" Padding="0,22,0,10"><DockPanel>
+                                <Button DockPanel.Dock="Right" Classes="btn sm" VerticalAlignment="Top" Command="{Binding AddTeamMemberCommand}" AutomationProperties.Name="Add an agent"><StackPanel Orientation="Horizontal" Spacing="8"><c:Icon Data="{StaticResource I.Plus}"/><TextBlock Text="Agent" VerticalAlignment="Center"/></StackPanel></Button>
+                                <StackPanel Margin="0,0,20,0"><TextBlock Classes="h4" Text="Builders"/><TextBlock Classes="dim small wrap" Margin="0,4,0,0" Text="The session's agent always builds. Add others to work next to it: the same agent can be here several times with different models. The coordinator picks one for each subtask by what it is good for."/></StackPanel>
+                            </DockPanel></Border>
+                            <ItemsControl ItemsSource="{Binding Team}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:TeamRow">
+                                        <Border Classes="item"><Grid ColumnDefinitions="40,170,8,190,8,*,8,Auto">
+                                            <c:ShapeView Shape="{Binding Shape}" Width="24" Height="24" HorizontalAlignment="Left"/>
+                                            <ComboBox Grid.Column="1" Width="170" Margin="0" ItemsSource="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).ChatAgents}" SelectedItem="{Binding Agent}" AutomationProperties.Name="Agent"/>
+                                            <TextBox Grid.Column="3" Classes="mono" Width="190" Margin="0" Text="{Binding Model}" PlaceholderText="default model" AutomationProperties.Name="Model"/>
+                                            <TextBox Grid.Column="5" Width="NaN" Margin="0" Text="{Binding GoodFor}" PlaceholderText="Good for: small changes, SQL" AutomationProperties.Name="Good for"/>
+                                            <Button Grid.Column="7" Classes="btn sm txt danger" Content="Remove" VerticalAlignment="Center" Command="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).RemoveTeamMemberCommand}" CommandParameter="{Binding}"/>
+                                        </Grid></Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Border Classes="hr" Padding="0,22,0,10"><StackPanel><TextBlock Classes="h4" Text="Around the builders"/><TextBlock Classes="dim small wrap" Margin="0,4,0,0" Text="The researcher and the designer work before the plan. The others look at everything together when the subtasks are finished, before you merge. Each one uses more of your plan or credit. Auto takes the strongest model you can use when the task starts, going by its maker's price and how new it is, so it can cost more."/></StackPanel></Border>
+                            <ItemsControl ItemsSource="{Binding RoleRows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:RoleRow">
+                                        <Border Classes="item"><DockPanel>
+                                            <c:ShapeView Shape="{Binding Shape}" Classes.idle="{Binding !IsOn}" Width="26" Height="26" Margin="0,0,16,0"/>
+                                            <ToggleButton Theme="{StaticResource Switch}" DockPanel.Dock="Right" Margin="16,0,0,0" IsChecked="{Binding IsOn}" AutomationProperties.Name="{Binding Role.Name}"/>
+                                            <TextBox DockPanel.Dock="Right" Classes="mono" Width="150" Margin="8,0,0,0" IsVisible="{Binding ShowsModel}" Text="{Binding Model}" PlaceholderText="default model" AutomationProperties.Name="Model"/>
+                                            <TextBlock DockPanel.Dock="Right" Classes="dim small wrap" Width="138" Margin="20,0,0,0" MaxLines="3" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" IsVisible="{Binding ShowsAuto}" Text="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).AutoPick}" ToolTip.Tip="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).AutoPick}" AutomationProperties.Name="Model that Auto uses now"/>
+                                            <ComboBox DockPanel.Dock="Right" Width="190" IsVisible="{Binding IsOn}" ItemsSource="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).RoleAgents}" SelectedItem="{Binding Agent}" AutomationProperties.Name="Agent"/>
+                                            <StackPanel><TextBlock Classes="med" Text="{Binding Role.Name}"/><TextBlock Classes="dim small wrap" Text="{Binding Role.Does}"/></StackPanel>
+                                        </DockPanel></Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Classes="dim small wrap" Margin="0,0,0,18" Text="The lawyer's report is not legal advice. OpenCode sends the searches of these roles to Exa, a search company; Claude Code searches through Anthropic."/>
+                            <Border Classes="hr" Padding="0,22,0,10"><TextBlock Classes="h4" Text="More"/></Border>
+                            <Border Classes="item"><DockPanel><TextBox DockPanel.Dock="Right" Classes="mono" Text="{Binding WorkerModel}" PlaceholderText="default model" AutomationProperties.Name="Worker model"/><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Workers}" SelectedItem="{Binding Worker}" Width="190" AutomationProperties.Name="Worker"/><StackPanel><TextBlock Classes="med" Text="Worker"/><TextBlock Classes="dim small wrap" Text="Used for older tasks after a restart. New tasks use the agent in the message box."/></StackPanel></DockPanel></Border>
+                            <Border Classes="item"><DockPanel><TextBox DockPanel.Dock="Right" Classes="mono" Text="{Binding FallbackModels}" PlaceholderText="model-a, model-b" AutomationProperties.Name="Fallback models"/><StackPanel><TextBlock Classes="med" Text="Fallback models"/><TextBlock Classes="dim small wrap" Text="Tried in order when the worker runs out of quota."/></StackPanel></DockPanel></Border>
+                            <Border Classes="item"><DockPanel><ComboBox DockPanel.Dock="Right" ItemsSource="{Binding ChatAgents}" SelectedItem="{Binding DefaultAgent}" AutomationProperties.Name="Agent for new sessions"/><StackPanel><TextBlock Classes="med" Text="Agent for new sessions"/><TextBlock Classes="dim small wrap" Text="What the message box starts with."/></StackPanel></DockPanel></Border>
+                            <Border Classes="item"><DockPanel><TextBox DockPanel.Dock="Right" Classes="mono" Width="90" Text="{Binding MaxConcurrent}" AutomationProperties.Name="Agents at once"/><StackPanel><TextBlock Classes="med" Text="Agents at once"/><TextBlock Classes="dim small wrap" Text="1 to 20 per task."/></StackPanel></DockPanel></Border>
+                            <Border Classes="item"><DockPanel><TextBox DockPanel.Dock="Right" Classes="mono" Width="90" Text="{Binding MaxRetries}" AutomationProperties.Name="Retries"/><StackPanel><TextBlock Classes="med" Text="Retries"/><TextBlock Classes="dim small wrap" Text="How often a failed subtask starts again, 0 to 10."/></StackPanel></DockPanel></Border>
+                            <Border Classes="hr"/>
+                        </StackPanel>
+
+                        <!-- Guard -->
+                        <StackPanel IsVisible="{Binding Section, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Guard}">
+                            <Border Classes="item"><DockPanel><ToggleButton Theme="{StaticResource Switch}" DockPanel.Dock="Right" IsChecked="{Binding GuardOn}" AutomationProperties.Name="Guard this computer"/><StackPanel><TextBlock Classes="med" Text="Guard this computer"/><TextBlock Classes="dim small wrap" MaxWidth="620" HorizontalAlignment="Left" Text="Stops what could harm the computer: reading keys and passwords, changing files outside the project, wiping folders, turning off protection, running downloaded scripts. Asks you when it is not sure, and stops an agent that keeps trying."/></StackPanel></DockPanel></Border>
+                            <Border Classes="item"><StackPanel><TextBlock Classes="med" Text="What it cannot do"/><TextBlock Classes="dim small wrap" MaxWidth="620" HorizontalAlignment="Left" Text="It judges each action by rules. It does not lock the agent in, so a program that an allowed command starts is not watched. It covers Claude Code and OpenCode, not what you type in the terminal."/></StackPanel></Border>
+                            <Border Classes="hr" Padding="0,22,0,10"><TextBlock Classes="h4" Text="What it flagged"/></Border>
+                            <TextBlock Classes="dim wrap" IsVisible="{Binding NoGuardLog}" Text="Nothing so far."/>
+                            <ItemsControl ItemsSource="{Binding GuardLog}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:GuardRow">
+                                        <Border Classes="item"><DockPanel>
+                                            <c:ShapeView Shape="{Binding Shape}" Classes.fail="{Binding IsStopped}" Classes.idle="{Binding !IsStopped}" Width="18" Height="18" Margin="0,0,16,0"/>
+                                            <TextBlock DockPanel.Dock="Right" Classes="dim3 small" Margin="16,0,0,0" Text="{Binding When}"/>
+                                            <StackPanel><TextBlock Classes="med wrap" Text="{Binding Title}"/><SelectableTextBlock Classes="mono dim wrap" MaxLines="3" Text="{Binding Action}"/></StackPanel>
+                                        </DockPanel></Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <!-- Environments -->
+                        <StackPanel IsVisible="{Binding Section, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Environments}" Spacing="22">
+                            <WrapPanel ItemSpacing="8" LineSpacing="8">
+                                <ComboBox Width="250" ItemsSource="{Binding EnvironmentNames}" SelectedIndex="{Binding Environment}" IsVisible="{Binding HasEnvironment}" AutomationProperties.Name="Environment"/>
+                                <Button Classes="btn" Height="42" Content="Add empty" Command="{Binding AddEnvironmentCommand}" CommandParameter="empty"/>
+                                <Button Classes="btn txt" Height="42" Content="Add Java and Maven" Command="{Binding AddEnvironmentCommand}" CommandParameter="maven"/>
+                                <Button Classes="btn txt" Height="42" Content="Add Node" Command="{Binding AddEnvironmentCommand}" CommandParameter="node"/>
+                            </WrapPanel>
+                            <Grid ColumnDefinitions="*,32,*" IsVisible="{Binding HasEnvironment}">
+                                <StackPanel Spacing="18">
+                                    <StackPanel><TextBlock Classes="field" Text="Name"/><TextBox Text="{Binding EnvName}" AutomationProperties.Name="Environment name"/></StackPanel>
+                                    <StackPanel><TextBlock Classes="field" Text="Setup script" Margin="0"/><TextBlock Classes="dim small wrap" Margin="0,2,0,8" Text="Runs once in every new worktree, before an agent starts. Stops at the first line that fails."/><TextBox Classes="mono multi" MinHeight="104" Text="{Binding EnvSetup}" AutomationProperties.Name="Setup script"/></StackPanel>
+                                    <StackPanel><TextBlock Classes="field" Text="Copy into worktrees" Margin="0"/><TextBlock Classes="dim small wrap" Margin="0,2,0,8" Text="Git-ignored files the project needs, one pattern per line."/><TextBox Classes="mono multi" MinHeight="64" Text="{Binding EnvCopy}" AutomationProperties.Name="Copy into worktrees"/></StackPanel>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Spacing="18">
+                                    <StackPanel Spacing="8"><TextBlock Classes="field" Text="Actions" Margin="0"/>
+                                        <DockPanel><TextBlock Classes="dim small" Width="52" Text="Test" VerticalAlignment="Center"/><TextBox Classes="mono" Text="{Binding EnvTest}" AutomationProperties.Name="Test command"/></DockPanel>
+                                        <DockPanel><TextBlock Classes="dim small" Width="52" Text="Build" VerticalAlignment="Center"/><TextBox Classes="mono" Text="{Binding EnvBuild}" AutomationProperties.Name="Build command"/></DockPanel>
+                                        <DockPanel><TextBlock Classes="dim small" Width="52" Text="Run" VerticalAlignment="Center"/><TextBox Classes="mono" Text="{Binding EnvRun}" AutomationProperties.Name="Run command"/></DockPanel>
+                                    </StackPanel>
+                                    <StackPanel><TextBlock Classes="field" Text="Variables" Margin="0"/><TextBlock Classes="dim small wrap" Margin="0,2,0,8" Text="NAME=value, one per line. Saved as plain text, so keep secrets in an ignored file."/><TextBox Classes="mono multi" MinHeight="104" Text="{Binding EnvVariables}" AutomationProperties.Name="Variables"/></StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><Button Classes="btn pri" Content="Save environment" Command="{Binding SaveEnvironmentCommand}"/><Button Classes="btn txt danger" Content="Remove" Command="{Binding RemoveEnvironmentCommand}"/></StackPanel>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Classes="dim wrap" IsVisible="{Binding NoEnvironments}" Text="No environments yet. Without one, a new worktree starts as a plain checkout."/>
+                        </StackPanel>
+
+                        <!-- Worktrees -->
+                        <StackPanel IsVisible="{Binding Section, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Worktrees}">
+                            <Border Classes="item"><DockPanel><ToggleButton Theme="{StaticResource Switch}" DockPanel.Dock="Right" IsChecked="{Binding NewWorktree}" AutomationProperties.Name="Start new sessions in a worktree"/><StackPanel><TextBlock Classes="med" Text="Start new sessions in a worktree"/><TextBlock Classes="dim small wrap" Text="You can still switch to the project folder for a session."/></StackPanel></DockPanel></Border>
+                            <Border Classes="item"><DockPanel><TextBox DockPanel.Dock="Right" Classes="mono" Width="360" Text="{Binding WorktreeRoot}" PlaceholderText="{Binding WorktreeRootHint}" AutomationProperties.Name="Location"/><StackPanel><TextBlock Classes="med" Text="Location"/><TextBlock Classes="dim small wrap" Text="Where new worktrees are made."/></StackPanel></DockPanel></Border>
+                            <Border Classes="hr" Padding="0,22,0,10"><TextBlock Classes="h4" Text="Worktrees of your sessions"/></Border>
+                            <TextBlock Classes="dim" IsVisible="{Binding !Worktrees.Count}" Text="None right now."/>
+                            <ItemsControl ItemsSource="{Binding Worktrees}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:WorktreeRow">
+                                        <Border Classes="item"><DockPanel><Button DockPanel.Dock="Right" Classes="btn sm" Content="Remove" Command="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).RemoveWorktreeCommand}" CommandParameter="{Binding}"/><StackPanel><TextBlock Classes="med cut" Text="{Binding Session.Title}"/><SelectableTextBlock Classes="mono dim wrap" LineHeight="19" Text="{Binding Detail}"/></StackPanel></DockPanel></Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <!-- Permissions -->
+                        <StackPanel IsVisible="{Binding Section, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Permissions}">
+                            <Border Classes="item"><DockPanel><ComboBox DockPanel.Dock="Right" ItemsSource="{x:Static vm:ComposerViewModel.DefaultPermissionNames}" SelectedIndex="{Binding Permission}" AutomationProperties.Name="Default for new sessions"/><StackPanel><TextBlock Classes="med" Text="Default for new sessions"/><TextBlock Classes="dim small wrap" Text="Applies to chats. Full access can only be chosen per session, in the message box."/></StackPanel></DockPanel></Border>
+                            <Border Classes="item"><StackPanel><TextBlock Classes="med" Text="In Task mode"/><TextBlock Classes="dim small wrap" MaxWidth="620" HorizontalAlignment="Left" Text="Each subtask works in its own copy and may only change the files it owns. Nothing reaches your session until you approve it."/></StackPanel></Border>
+                            <Border Classes="hr" Padding="0,22,0,10"><TextBlock Classes="h4" Text="Always allowed"/></Border>
+                            <TextBlock Classes="dim wrap" IsVisible="{Binding !Rules.Count}" Text="Nothing yet. Choose Always allow when an agent asks, and it is listed here."/>
+                            <ItemsControl ItemsSource="{Binding Rules}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:RuleRow">
+                                        <Border Classes="item"><DockPanel><Button DockPanel.Dock="Right" Classes="btn sm" Content="Remove" Command="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).RemoveRuleCommand}" CommandParameter="{Binding}"/><StackPanel><TextBlock Classes="mono wrap" Text="{Binding Text}"/><TextBlock Classes="dim small" Text="{Binding Project}"/></StackPanel></DockPanel></Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <!-- MCP servers -->
+                        <StackPanel IsVisible="{Binding Section, Converter={x:Static ObjectConverters.Equal}, ConverterParameter='MCP servers'}">
+                            <Border Classes="item"><DockPanel><c:ShapeView Shape="cookie9" Width="26" Height="26" Margin="0,0,16,0"/><TextBlock DockPanel.Dock="Right" Classes="mono dim" Text="Always on"/><StackPanel><TextBlock Classes="med" Text="nexus"/><TextBlock Classes="dim small wrap" Text="Built in. Agents report progress, read contracts and ask for permission through it."/></StackPanel></DockPanel></Border>
+                            <ItemsControl ItemsSource="{Binding McpServers}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:McpRow">
+                                        <Border Classes="item"><DockPanel>
+                                            <Button DockPanel.Dock="Right" Classes="btn sm txt danger" Content="Remove" Margin="10,0,0,0" Command="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).RemoveMcpCommand}" CommandParameter="{Binding}"/>
+                                            <ToggleButton Theme="{StaticResource Switch}" DockPanel.Dock="Right" IsChecked="{Binding IsOn}" AutomationProperties.Name="{Binding Model.Name}" Command="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).FlipMcpCommand}" CommandParameter="{Binding}"/>
+                                            <StackPanel><TextBlock Classes="med" Text="{Binding Model.Name}"/><SelectableTextBlock Classes="mono dim wrap" Text="{Binding Model.Target}"/></StackPanel>
+                                        </DockPanel></Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Border Classes="hr" Padding="0,18,0,0"><Grid ColumnDefinitions="180,8,*,8,Auto"><TextBox Classes="mono" Text="{Binding McpName}" PlaceholderText="name" AutomationProperties.Name="Server name"/><TextBox Grid.Column="2" Classes="mono" Text="{Binding McpTarget}" PlaceholderText="command to start it, or https:// URL" AutomationProperties.Name="Command or URL"/><Button Grid.Column="4" Classes="btn" Height="42" Content="Add" Command="{Binding AddMcpCommand}"/></Grid></Border>
+                        </StackPanel>
+
+                        <!-- Appearance -->
+                        <StackPanel IsVisible="{Binding Section, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Appearance}">
+                            <Border Classes="item"><DockPanel><ComboBox DockPanel.Dock="Right" ItemsSource="{x:Static vm:SettingsViewModel.ThemeNames}" SelectedIndex="{Binding ThemeIndex}" AutomationProperties.Name="Theme"/><StackPanel><TextBlock Classes="med" Text="Theme"/><TextBlock Classes="dim small wrap" Text="System switches with your Windows setting."/></StackPanel></DockPanel></Border>
+                            <Border Classes="item"><DockPanel>
+                                <ItemsControl DockPanel.Dock="Right" ItemsSource="{Binding Seeds}">
+                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SeedRow"><Button Width="44" Height="44" HorizontalContentAlignment="Center" ToolTip.Tip="{Binding Name}" AutomationProperties.Name="{Binding Name}" Command="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).PickSeedCommand}" CommandParameter="{Binding}"><c:ShapeView Shape="{Binding Shape}" Fill="{Binding Brush}" Width="32" Height="32"/></Button></DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <StackPanel><TextBlock Classes="med" Text="Seed color"/><TextBlock Classes="dim small wrap" Text="Sets the accent and tints every surface."/></StackPanel>
+                            </DockPanel></Border>
+                            <Border Classes="item"><DockPanel><ToggleButton Theme="{StaticResource Switch}" DockPanel.Dock="Right" IsChecked="{Binding ReduceMotion}" AutomationProperties.Name="Reduce motion"/><StackPanel><TextBlock Classes="med" Text="Reduce motion"/><TextBlock Classes="dim small wrap" Text="Shapes change at once instead of morphing, and the background holds still."/></StackPanel></DockPanel></Border>
+                            <Border Classes="hr" Padding="0,18,0,0"><StackPanel>
+                                <TextBlock Classes="med" Text="Background"/><TextBlock Classes="dim small wrap" Text="Moves behind the message box on a new session. Surprise me shows another one on every visit."/>
+                                <ItemsControl ItemsSource="{Binding Backgrounds}" Margin="0,14,0,24">
+                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="12" LineSpacing="14"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:BackgroundRow">
+                                            <Button Classes="tile" Classes.on="{Binding IsCurrent}" AutomationProperties.Name="{Binding Name}" Command="{Binding $parent[UserControl].((vm:SettingsViewModel)DataContext).PickBackgroundCommand}" CommandParameter="{Binding}">
+                                                <StackPanel Spacing="6">
+                                                    <Border Name="Frame" Width="172" Height="108"><Panel>
+                                                        <c:SceneView Scene="{Binding Id}" Zoom=".3" Line="{DynamicResource Line2}" Ink="{DynamicResource Ink3}" Ground="{DynamicResource Bg}"/>
+                                                        <c:ShapeView Shape="run" IsVisible="{Binding IsSurprise}" Width="36" Height="36"/>
+                                                    </Panel></Border>
+                                                    <TextBlock Classes="small" Text="{Binding Name}"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel></Border>
+                            <Border Classes="hr"/>
+                        </StackPanel>
+
+                        <!-- Shortcuts -->
+                        <ItemsControl IsVisible="{Binding Section, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Shortcuts}" ItemsSource="{x:Static vm:SettingsViewModel.Shortcuts}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:Shortcut"><Border Classes="hr" Padding="0,14"><DockPanel><TextBlock DockPanel.Dock="Right" Classes="mono dim" Text="{Binding Keys}"/><TextBlock Classes="med" Text="{Binding Name}"/></DockPanel></Border></DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Grid>
+                </ScrollViewer>
+            </Panel>
+        </DockPanel>
+    </DockPanel>
+</UserControl>

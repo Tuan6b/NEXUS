@@ -70,6 +70,16 @@ public static class WorktreeScopeGuard
         return changed.ToList();
     }
 
+    // Puts files back to how they were at the baseline; the ones that did not exist then are deleted.
+    public static async Task RestoreAsync(string worktreePath, string baselineHash, IReadOnlyList<string> files, CancellationToken ct)
+    {
+        foreach (var f in files)
+        {
+            try { await GitAsync(worktreePath, ["checkout", baselineHash, "--", f], ct); }
+            catch (InvalidOperationException) { File.Delete(Path.Combine(worktreePath, f)); }
+        }
+    }
+
     // Unified diff of everything the agent produced since the baseline, untracked files
     // included (UC-07 review, §13 resume_hint work_done). Stages the worktree to see new
     // files — harmless, the index of a shadow worktree is NEXUS-private.
@@ -96,6 +106,7 @@ public static class WorktreeScopeGuard
             WorkingDirectory = workDir,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8, // file names
             UseShellExecute = false,
             CreateNoWindow = true
         };
@@ -108,7 +119,7 @@ public static class WorktreeScopeGuard
             psi.Environment["GIT_COMMITTER_EMAIL"] = "nexus@local";
         }
 
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        foreach (var a in (string[])["-c", "core.quotepath=off", .. args]) psi.ArgumentList.Add(a);
 
         using var process = Process.Start(psi)
             ?? throw new InvalidOperationException("Failed to start git process");

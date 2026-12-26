@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Nexus.Core.Workspace;
 
 namespace Nexus.Core.Quality;
 
@@ -7,7 +8,7 @@ namespace Nexus.Core.Quality;
 // Uses `mvn compile` then `mvn test` (two steps, matching the doc's fail-fast ordering)
 // rather than raw `javac`, so classpath resolution for a real multi-module Maven project
 // is correct.
-public sealed record QualityGateResult(bool Passed, string Log);
+public sealed record QualityGateResult(bool Passed, string Log, bool Ran = true);
 
 public sealed class QualityGate
 {
@@ -34,6 +35,34 @@ public sealed class QualityGate
 
         return new QualityGateResult(true, testOut);
     }
+
+    public static bool IsMaven(string dir) => File.Exists(Path.Combine(dir, "pom.xml"));
+
+    // Any other project: the commands the user gave the session's environment. Never a script that
+    // is only found in the project (package.json and the like), because an agent may have written it.
+    public static async Task<QualityGateResult> RunCommandsAsync(string worktreePath, WorkEnvironment? env, CancellationToken ct, TimeSpan? limit = null)
+    {
+        if (!HasCommands(env)) return new(true, "", Ran: false);
+        var log = new System.Text.StringBuilder();
+        foreach (var (name, script) in new[] { ("Setup", env!.Setup), ("Build", env.Build), ("Test", env.Test) })
+        {
+            if (string.IsNullOrWhiteSpace(script)) continue;
+            // The watchdog leaves a check alone, so a command that never ends has to be stopped here.
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            stop.CancelAfter(limit ?? TimeSpan.FromMinutes(10));
+            try
+            {
+                var (exit, o, e) = await Shell.ScriptAsync(script, worktreePath, stop.Token, env.Variables);
+                var said = (o + e).Trim();
+                if (exit != 0) return new(false, $"{name} failed (exit {exit}): {script}\n{(said.Length <= 3000 ? said : "…" + said[^3000..])}");
+                log.AppendLine(said);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(false, $"{name} did not end in time and was stopped: {script}"); }
+        }
+        return new(true, log.ToString());
+    }
+
+    public static bool HasCommands(WorkEnvironment? env) => env is not null && (env.Build + env.Test).Trim().Length > 0;
 
     // The useful part of a failed build is its [ERROR] lines (file:[line,col] message, failing
     // test + assertion), not Maven's help-link tail — logs and resume hints get truncated, so

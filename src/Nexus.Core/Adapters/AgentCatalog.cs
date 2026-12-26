@@ -26,6 +26,9 @@ public static class AgentCatalog
     public static Task<bool> IsInstalledAsync(AgentCatalogEntry entry) =>
         CliDetector.IsInstalledAsync(entry.Command);
 
+    // Claude Code says it by its exit code. An API key in the environment counts.
+    public static Task<bool> IsClaudeSignedInAsync() => CliDetector.IsInstalledAsync("claude", "auth status");
+
     // FR-40: show the download size before asking for confirmation — read from the npm
     // registry rather than hard-coded. null if npm is missing or the registry is unreachable.
     public static async Task<string?> GetPackageSizeAsync(AgentCatalogEntry entry, CancellationToken ct)

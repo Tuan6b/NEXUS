@@ -54,9 +54,13 @@ public static class WorktreeMerger
         var copiedFiles = new List<string>();
         var skipped = new List<string>();
         var candidates = new SortedSet<string>(StringComparer.Ordinal);
+        // Only what git sees in the worktree, as in the review. A pattern such as "**" also matches
+        // the worktree's own .git file and node_modules.
+        var seen = (await GitAsync(worktreePath, ["ls-files", "--cached", "--others", "--exclude-standard"], ct))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
         foreach (var pattern in patterns)
             foreach (var f in GlobFiles(worktreePath, pattern))
-                candidates.Add(f);
+                if (seen.Contains(f)) candidates.Add(f);
 
         foreach (var relPath in candidates)
         {
@@ -155,10 +159,11 @@ public static class WorktreeMerger
             WorkingDirectory = workDir,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8, // file names
             UseShellExecute = false,
             CreateNoWindow = true
         };
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        foreach (var a in (string[])["-c", "core.quotepath=off", .. args]) psi.ArgumentList.Add(a);
 
         using var process = Process.Start(psi)
             ?? throw new InvalidOperationException("Failed to start git process");
