@@ -26,12 +26,19 @@ public sealed class ClaudeCliCoordinator : ICoordinator
     private readonly string? _model;
     private readonly Func<string, CancellationToken, Task<string>> _processRunner;
 
+    // cli: "claude" (default, `claude -p`) or "opencode" (`opencode run --agent plan`, the
+    // free option in §4.1 — the read-only plan agent, since the coordinator must not edit code).
+    // Same prompts and StdoutSanitizer either way; only the spawn differs (FR-36).
     public ClaudeCliCoordinator(string? model = null,
-        Func<string, CancellationToken, Task<string>>? processRunner = null)
+        Func<string, CancellationToken, Task<string>>? processRunner = null, string cli = "claude",
+        string? workingDirectory = null)
     {
         _model = model;
-        _processRunner = processRunner ?? ((prompt, ct) => SpawnAsync(prompt, _model, ct));
+        Cli = cli;
+        _processRunner = processRunner ?? ((prompt, ct) => SpawnAsync(prompt, _model, cli, workingDirectory, ct));
     }
+
+    public string Cli { get; }
 
     public static async Task<bool> IsCliInstalledAsync(CancellationToken ct = default)
     {
@@ -69,6 +76,7 @@ public sealed class ClaudeCliCoordinator : ICoordinator
         "- The interface declares every public method for the instruction; each method has a one-line JavaDoc.\n" +
         "- The test file has one @Test per interface method verifying a meaningful postcondition.\n" +
         "- Both files must be syntactically valid Java 17.\n" +
+        "- test_path must be a NEW file that matches none of the Owns files: the agent edits owned files, the test is read-only.\n" +
         "- The interface file must NOT contain an implementation class.\n";
 
     public async Task<IReadOnlyList<SubTask>> DecomposeAsync(string instruction, CancellationToken ct)
@@ -89,17 +97,30 @@ public sealed class ClaudeCliCoordinator : ICoordinator
         return ContractResultDeserializer.Parse(subTask.ModuleName, stdout);
     }
 
-    private static async Task<string> SpawnAsync(string prompt, string? model, CancellationToken ct)
+    // workingDirectory: the configured project root, so the coordinator decomposes against
+    // the codebase NEXUS is orchestrating, not whatever folder NEXUS was launched from.
+    private static async Task<string> SpawnAsync(
+        string prompt, string? model, string cli, string? workingDirectory, CancellationToken ct)
     {
         var psi = new ProcessStartInfo
         {
-            FileName = "claude",
+            FileName = cli,
+            WorkingDirectory = workingDirectory ?? "",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true
         };
-        psi.ArgumentList.Add("-p");
+        if (cli == "opencode")
+        {
+            psi.ArgumentList.Add("run");
+            psi.ArgumentList.Add("--agent");
+            psi.ArgumentList.Add("plan");
+        }
+        else
+        {
+            psi.ArgumentList.Add("-p");
+        }
         if (model is { Length: > 0 })
         {
             psi.ArgumentList.Add("--model");
@@ -109,7 +130,8 @@ public sealed class ClaudeCliCoordinator : ICoordinator
 
         using var process = Process.Start(psi)
             ?? throw new InvalidOperationException(
-                "Failed to start 'claude' CLI — is Claude Code installed and in PATH?");
+                $"Failed to start '{cli}' CLI — is it installed and in PATH?");
+        Adapters.ChildProcessTracker.Track(process);
 
         // Kill the child process if the caller cancels.
         using var killReg = ct.Register(() =>
@@ -128,7 +150,7 @@ public sealed class ClaudeCliCoordinator : ICoordinator
 
         if (process.ExitCode != 0)
             throw new InvalidOperationException(
-                $"Claude CLI exited with code {process.ExitCode}: {stderr.Trim()}");
+                $"{cli} CLI exited with code {process.ExitCode}: {stderr.Trim()}");
 
         return stdout;
     }

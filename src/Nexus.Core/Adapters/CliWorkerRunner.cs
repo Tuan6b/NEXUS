@@ -14,6 +14,7 @@ internal static class CliWorkerRunner
         using var process = Process.Start(psi)
             ?? throw new InvalidOperationException(
                 $"Failed to start '{psi.FileName}' — is it installed and in PATH?");
+        ChildProcessTracker.Track(process);
         using var killReg = ct.Register(() => { try { process.Kill(entireProcessTree: true); } catch { } });
 
         var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
@@ -44,6 +45,7 @@ internal static class CliWorkerRunner
             DiffPath: null,
             RawStdout: stdout,
             Error: $"Agent exited (code {process.ExitCode}) without reporting completion via MCP. " +
-                   $"stderr: {stderr.Trim()}");
+                   $"stderr: {stderr.Trim()}",
+            Kind: Quality.WorkerVerifier.IsQuota("", stdout + stderr) ? FailureKind.Quota : FailureKind.NoReport);
     }
 }

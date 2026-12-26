@@ -31,7 +31,7 @@ public static class RunHistoryExporter
             record.TaskStatuses.ToDictionary(kv => kv.Key, kv => kv.Value));
 
         var json = JsonSerializer.Serialize(payload, JsonOptions);
-        await File.WriteAllTextAsync(filePath, json, System.Text.Encoding.UTF8, ct);
+        await File.WriteAllTextAsync(filePath, json, ct);
     }
 
     private sealed record RunHistoryJson(

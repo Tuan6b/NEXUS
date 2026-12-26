@@ -45,10 +45,10 @@ public sealed class OpenCodeAdapter : IAgentAdapter
         psi.ArgumentList.Add("run");
         psi.ArgumentList.Add("--agent");
         psi.ArgumentList.Add("build");
-        if (_model is { Length: > 0 })
+        if ((task.Model ?? _model) is { Length: > 0 } model)
         {
             psi.ArgumentList.Add("--model");
-            psi.ArgumentList.Add(_model);
+            psi.ArgumentList.Add(model);
         }
         psi.ArgumentList.Add(WorkerPrompt.Build(task));
 

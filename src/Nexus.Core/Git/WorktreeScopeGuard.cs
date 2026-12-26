@@ -17,9 +17,36 @@ public static class WorktreeScopeGuard
         return (await GitAsync(worktreePath, ["rev-parse", "HEAD"], ct)).Trim();
     }
 
+    // FR-15: bring a finished dependency's commit into this worktree. Owned files are disjoint,
+    // so a conflict means the decomposition overlapped — abort and surface it.
+    public static async Task<string> MergeAsync(string worktreePath, string commit, string message, CancellationToken ct)
+    {
+        try
+        {
+            await GitWithIdentityAsync(worktreePath, ["merge", "--no-ff", "--no-edit", "-m", message, commit], ct);
+        }
+        catch (InvalidOperationException)
+        {
+            try { await GitAsync(worktreePath, ["merge", "--abort"], CancellationToken.None); } catch { /* nothing to abort */ }
+            throw;
+        }
+        return (await GitAsync(worktreePath, ["rev-parse", "HEAD"], ct)).Trim();
+    }
+
     // Returns the files the agent touched (committed or still pending) that fall outside ownsFiles.
     public static async Task<IReadOnlyList<string>> GetOutOfScopeFilesAsync(
         string worktreePath, string baselineHash, IReadOnlyList<string> ownsFiles, CancellationToken ct)
+    {
+        var changed = await GetChangedFilesAsync(worktreePath, baselineHash, ct);
+        return changed
+            .Where(f => !ownsFiles.Any(pattern => GlobMatch.Matches(pattern, f)))
+            .ToList();
+    }
+
+    // Every file that differs from the baseline: committed since, staged, modified or untracked.
+    // Files excluded via the shadow repo's info/exclude (build output, adapter config) don't count.
+    public static async Task<IReadOnlyList<string>> GetChangedFilesAsync(
+        string worktreePath, string baselineHash, CancellationToken ct)
     {
         var changed = new HashSet<string>(StringComparer.Ordinal);
 
@@ -39,9 +66,20 @@ public static class WorktreeScopeGuard
             changed.Add(path.Trim().Trim('"'));
         }
 
-        return changed
-            .Where(f => f.Length > 0 && !ownsFiles.Any(pattern => GlobMatch.Matches(pattern, f)))
-            .ToList();
+        changed.Remove("");
+        return changed.ToList();
+    }
+
+    // Unified diff of everything the agent produced since the baseline, untracked files
+    // included (UC-07 review, §13 resume_hint work_done). Stages the worktree to see new
+    // files — harmless, the index of a shadow worktree is NEXUS-private.
+    public static async Task<string> GetDiffAsync(
+        string worktreePath, string baselineHash, IReadOnlyList<string>? paths, CancellationToken ct)
+    {
+        await GitAsync(worktreePath, ["add", "-A"], ct);
+        string[] args = ["diff", "--cached", baselineHash];
+        if (paths is { Count: > 0 }) args = [.. args, "--", .. paths];
+        return await GitAsync(worktreePath, args, ct);
     }
 
     private static Task<string> GitAsync(string workDir, string[] args, CancellationToken ct) =>

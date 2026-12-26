@@ -1,31 +1,36 @@
 using Nexus.Core.Domain;
-using Nexus.Core.Pipeline;
 using DomainTaskStatus = Nexus.Core.Domain.TaskStatus;
 
 namespace Nexus.Core.Adapters;
 
-// FR-23: Scans running tasks every 60 s; marks ORPHANED if no heartbeat received in >90 s.
-// Must run on a background task started after the event consumer loop begins.
+// FR-23: Scans running tasks every 60 s; a task silent for >90 s is reported to onOrphaned.
+// The watchdog never writes status itself — the orchestrator owns every transition of a
+// task it is running (it must kill the attempt and respawn, UC-06), so a direct status write
+// here would race the orchestrator's own result.
+// Liveness = heartbeat OR report_progress OR the moment the task started running.
 public sealed class HeartbeatWatchdog
 {
     private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan OrphanThreshold = TimeSpan.FromSeconds(90);
+    internal static readonly TimeSpan OrphanThreshold = TimeSpan.FromSeconds(90);
 
-    private readonly IEventSink _sink;
     private readonly Func<Task<IEnumerable<TaskItem>>> _loadRunningTasks;
+    private readonly Func<string, Task> _onOrphaned;
+    private readonly Func<DateTimeOffset> _now;
     private readonly Dictionary<string, DateTimeOffset> _heartbeats = new(StringComparer.Ordinal);
     private readonly object _lock = new();
 
-    public HeartbeatWatchdog(IEventSink sink, Func<Task<IEnumerable<TaskItem>>> loadRunningTasks)
+    public HeartbeatWatchdog(Func<Task<IEnumerable<TaskItem>>> loadRunningTasks,
+        Func<string, Task> onOrphaned, Func<DateTimeOffset>? now = null)
     {
-        _sink = sink;
         _loadRunningTasks = loadRunningTasks;
+        _onOrphaned = onOrphaned;
+        _now = now ?? (() => DateTimeOffset.UtcNow);
     }
 
     public void RecordHeartbeat(string taskId)
     {
         lock (_lock)
-            _heartbeats[taskId] = DateTimeOffset.UtcNow;
+            _heartbeats[taskId] = _now();
     }
 
     public async Task RunAsync(CancellationToken ct)
@@ -35,13 +40,13 @@ public sealed class HeartbeatWatchdog
             try { await Task.Delay(ScanInterval, ct); }
             catch (OperationCanceledException) { break; }
 
-            await ScanOnceAsync(ct);
+            await ScanOnceAsync();
         }
     }
 
-    internal async Task ScanOnceAsync(CancellationToken ct)
+    internal async Task ScanOnceAsync()
     {
-        var cutoff = DateTimeOffset.UtcNow - OrphanThreshold;
+        var cutoff = _now() - OrphanThreshold;
         IEnumerable<TaskItem> tasks;
         try { tasks = await _loadRunningTasks(); }
         catch { return; }
@@ -54,9 +59,13 @@ public sealed class HeartbeatWatchdog
             lock (_lock)
                 lastBeat = _heartbeats.TryGetValue(task.Id, out var t) ? t : null;
 
+            // null = Running in the DB but never seen alive this session (restored after a
+            // crash) — no process exists for it, so it is orphaned by definition.
             if (lastBeat is null || lastBeat.Value < cutoff)
-                await _sink.PublishCriticalAsync(
-                    new TaskStatusChangedEvent(task.Id, DomainTaskStatus.Orphaned), ct);
+            {
+                lock (_lock) _heartbeats[task.Id] = _now(); // don't re-report every scan
+                try { await _onOrphaned(task.Id); } catch { /* one bad task must not stop the scan */ }
+            }
         }
     }
 }

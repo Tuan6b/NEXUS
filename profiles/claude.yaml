@@ -1,0 +1,5 @@
+# NEXUS agent profile (FR-09). Copy to <NEXUS>/.nexus/profiles/claude.yaml.
+source_type: cli
+model: sonnet                         # alias or full id, as `claude --model` takes it
+fallback_models:
+  - haiku

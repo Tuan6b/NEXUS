@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 using Nexus.Core.Adapters;
 using Nexus.Core.Domain;
@@ -26,6 +27,8 @@ public sealed class NexusMcpServer : IAsyncDisposable
     public async Task StartAsync(IEventSink sink, IContractReader contractReader, WorkerReportBridge bridge, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder();
+        // Per-request info logs are noise for a desktop app; keep warnings and errors.
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.Services.AddSingleton(sink);
         builder.Services.AddSingleton(contractReader);
         builder.Services.AddSingleton(bridge);
@@ -137,46 +140,48 @@ public sealed class NexusTools(
     [Description("Signal that the agent has finished its task. NEXUS verifies with a scope check plus compile+test (FR-12/19/20) before accepting.")]
     public async Task<string> ReportDone(
         [Description("Task ID")] string task_id,
-        [Description("Path to the unified diff produced by the agent")] string diff_path,
-        CancellationToken ct)
+        CancellationToken ct,
+        [Description("Optional: path to a diff file; NEXUS diffs the worktree itself")] string? diff_path = null)
     {
         var context = bridge.GetContext(task_id);
         if (context is null)
             return JsonSerializer.Serialize(new { status = "error", reason = "unknown task_id" });
 
-        // FR-12: reject if the agent touched files outside its owns_files scope.
-        var violations = await WorktreeScopeGuard.GetOutOfScopeFilesAsync(
-            context.WorktreePath, context.BaselineHash, context.OwnsFiles, ct);
-        if (violations.Count > 0)
+        // Verification can outlast the 90s heartbeat window (mvn) — tell the watchdog.
+        bridge.BeginVerify(task_id);
+
+        AgentRunResult result;
+        try
         {
-            var scopeReason = $"scope violation — touched files outside owns_files: {string.Join(", ", violations)}";
-            bridge.Complete(task_id, new AgentRunResult(task_id, false, null, "", scopeReason));
-            return JsonSerializer.Serialize(new { status = "rejected", reason = scopeReason });
+            result = await WorkerVerifier.VerifyAsync(context, diff_path, qualityGate, ct);
         }
+        catch (Exception ex)
+        {
+            // Always resolve the bridge: otherwise the orchestrator waits forever and the
+            // watchdog's verify exemption is never lifted.
+            result = new AgentRunResult(task_id, false, null, "", $"verification error: {ex.Message}", FailureKind.NoReport);
+        }
+        bridge.Complete(task_id, result);
 
-        // FR-19/FR-20: compile + test must both be green — don't trust the agent's word.
-        var gate = await qualityGate.RunAsync(context.WorktreePath, ct);
-        bridge.Complete(task_id, new AgentRunResult(
-            task_id, gate.Passed, diff_path, gate.Log, gate.Passed ? null : gate.Log));
-
-        return gate.Passed
+        return result.Success
             ? "ok"
-            : JsonSerializer.Serialize(new { status = "rejected", reason = "quality gate failed", log = gate.Log });
+            : JsonSerializer.Serialize(new { status = "rejected", reason = result.Kind.ToString(), log = result.Error });
     }
 
     [McpServerTool(Name = "report_failed")]
     [Description("Signal that the agent has failed its task and provide the error log.")]
     public Task<string> ReportFailed(
         [Description("Task ID")] string task_id,
-        [Description("Error log or exception message")] string error_log,
-        [Description("Short human-readable failure reason")] string reason,
-        CancellationToken ct)
+        [Description("Short human-readable failure reason (use QUOTA for usage/rate limits)")] string reason,
+        CancellationToken ct,
+        [Description("Optional: error log or exception message")] string error_log = "")
     {
         var context = bridge.GetContext(task_id);
         if (context is null)
             return Task.FromResult(JsonSerializer.Serialize(new { status = "error", reason = "unknown task_id" }));
 
-        bridge.Complete(task_id, new AgentRunResult(task_id, false, null, "", $"{reason}: {error_log}"));
+        bridge.Complete(task_id, new AgentRunResult(task_id, false, null, "", $"{reason}: {error_log}",
+            WorkerVerifier.IsQuota(reason, error_log) ? FailureKind.Quota : FailureKind.AgentReported));
         return Task.FromResult("ok");
     }
 }

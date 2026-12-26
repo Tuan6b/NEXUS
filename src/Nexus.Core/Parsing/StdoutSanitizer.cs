@@ -17,14 +17,20 @@ public static class StdoutSanitizer
     {
         var clean = StripAnsi(raw);
 
-        // Strategy 1: explicit delimiters
-        var startIdx = clean.IndexOf(JsonStart, StringComparison.Ordinal);
-        var endIdx = clean.IndexOf(JsonEnd, StringComparison.Ordinal);
-        if (startIdx >= 0 && endIdx > startIdx)
+        // Strategy 1: explicit delimiters. Scan from the END: some CLIs (opencode run) echo the
+        // prompt, which itself names the markers ("between <<<JSON>>> and <<<END>>>") and
+        // contains a schema example — the model's real answer is the last delimited JSON.
+        var startIdx = clean.LastIndexOf(JsonStart, StringComparison.Ordinal);
+        while (startIdx >= 0)
         {
-            var content = clean[(startIdx + JsonStart.Length)..endIdx].Trim();
-            if (content.StartsWith('{') || content.StartsWith('['))
-                return content;
+            var endIdx = clean.IndexOf(JsonEnd, startIdx + JsonStart.Length, StringComparison.Ordinal);
+            if (endIdx > startIdx)
+            {
+                var content = clean[(startIdx + JsonStart.Length)..endIdx].Trim();
+                if (content.StartsWith('{') || content.StartsWith('['))
+                    return content;
+            }
+            startIdx = startIdx == 0 ? -1 : clean.LastIndexOf(JsonStart, startIdx - 1, StringComparison.Ordinal);
         }
 
         // Strategy 2: brace-count to find first balanced {...}

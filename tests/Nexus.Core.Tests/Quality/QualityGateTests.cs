@@ -54,3 +54,33 @@ public sealed class QualityGateTests
         Assert.Equal("/wt/booking", seenPath);
     }
 }
+
+public sealed class QualityGateKeyLinesTests
+{
+    [Fact]
+    public async Task FailedCompile_LogLeadsWithErrorLines_NotMavenHelpTail()
+    {
+        const string mvn = """
+            [INFO] Scanning for projects...
+            [INFO] BUILD FAILURE
+            [ERROR] COMPILATION ERROR :
+            [ERROR] /w/src/main/java/com/example/A.java:[3,9] cannot find symbol
+            [ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile
+            [ERROR] -> [Help 1]
+            [ERROR] 
+            [ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+            [ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+            """;
+        var gate = new Nexus.Core.Quality.QualityGate((_, _, _) => Task.FromResult((1, mvn)));
+
+        var log = (await gate.RunAsync("w", default)).Log;
+
+        Assert.Contains("A.java:[3,9] cannot find symbol", log);
+        Assert.DoesNotContain("Help 1", log);
+        Assert.DoesNotContain("[INFO]", log);
+    }
+
+    [Fact]
+    public void KeyLines_NothingMatched_KeepsFullOutput() =>
+        Assert.Equal("weird output", Nexus.Core.Quality.QualityGate.KeyLines("weird output"));
+}

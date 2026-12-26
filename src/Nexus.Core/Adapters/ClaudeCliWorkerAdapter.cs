@@ -58,10 +58,10 @@ public sealed class ClaudeCliWorkerAdapter : IAgentAdapter
         psi.ArgumentList.Add(_mcpConfigJson);
         psi.ArgumentList.Add("--allowedTools");
         psi.ArgumentList.Add(AllowedTools);
-        if (_model is { Length: > 0 })
+        if ((task.Model ?? _model) is { Length: > 0 } model)
         {
             psi.ArgumentList.Add("--model");
-            psi.ArgumentList.Add(_model);
+            psi.ArgumentList.Add(model);
         }
 
         return CliWorkerRunner.RunAsync(psi, task, _bridge, ct);
