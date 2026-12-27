@@ -37,7 +37,7 @@ public static class WorktreeScopeGuard
     public static async Task<IReadOnlyList<string>> GetOutOfScopeFilesAsync(
         string worktreePath, string baselineHash, IReadOnlyList<string> ownsFiles, CancellationToken ct)
     {
-        var changed = await GetChangedFilesAsync(worktreePath, baselineHash, ct);
+        var changed = await GetAgentFilesAsync(worktreePath, baselineHash, ct);
         return changed
             .Where(f => !ownsFiles.Any(pattern => GlobMatch.Matches(pattern, f)))
             .ToList();
@@ -69,8 +69,25 @@ public static class WorktreeScopeGuard
         return changed.ToList();
     }
 
-    // .gitignore files that git itself doesn't list, because one of them says so.
-    public static async Task<IReadOnlyList<string>> HiddenIgnoreFilesAsync(string worktreePath, CancellationToken ct) =>
+    // The changed files and those .gitignore files that git doesn't list because one of them says so:
+    // with such a file an agent could hide what it wrote. Test tools make them too (.pytest_cache, venv),
+    // so the ones NEXUS's own commands left behind don't count.
+    public static async Task<IReadOnlyList<string>> GetAgentFilesAsync(string worktreePath, string baselineHash, CancellationToken ct)
+    {
+        var note = await LeftBehindNoteAsync(worktreePath, ct);
+        string[] left = File.Exists(note) ? await File.ReadAllLinesAsync(note, ct) : [];
+        return (await GetChangedFilesAsync(worktreePath, baselineHash, ct)).Union((await HiddenIgnoreFilesAsync(worktreePath, ct)).Except(left)).ToList();
+    }
+
+    // Call it after NEXUS ran commands in the worktree, and only when the agent's files passed before.
+    public static async Task NoteLeftBehindAsync(string worktreePath, CancellationToken ct) =>
+        await File.WriteAllLinesAsync(await LeftBehindNoteAsync(worktreePath, ct), await HiddenIgnoreFilesAsync(worktreePath, ct), ct);
+
+    // In git's own folder for this worktree, which is not in the agent's.
+    private static async Task<string> LeftBehindNoteAsync(string worktreePath, CancellationToken ct) =>
+        Path.Combine(worktreePath, (await GitAsync(worktreePath, ["rev-parse", "--git-path", "nexus-left-behind"], ct)).Trim());
+
+    private static async Task<IReadOnlyList<string>> HiddenIgnoreFilesAsync(string worktreePath, CancellationToken ct) =>
         (await GitAsync(worktreePath, ["ls-files", "--others", "--ignored", "--exclude-standard", "--", ":(glob,icase)**/.gitignore"], ct))
         .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 

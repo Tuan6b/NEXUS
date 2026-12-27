@@ -87,6 +87,10 @@ public class ProviderTests
         Assert.Equal(usable, Nexus.Core.Adapters.AgentCatalog.WrongVersion(Nexus.Core.Adapters.AgentCatalog.Get(id), says) is null);
 
     [Fact]
+    public void A_key_that_a_provider_quotes_is_not_passed_on() =>
+        Assert.Equal("401: [key removed] is wrong", Nexus.Core.Adapters.OpenCodeAdapter.WithoutSecrets("401: odd.shaped.key.1 is wrong", ["odd.shaped.key.1", ""]));
+
+    [Fact]
     public void Auto_picks_the_strongest_model_that_can_be_used()
     {
         static (string, string)? Pick(bool claude, IEnumerable<ConnectedProvider> from) => BestModel.Ranked(claude, from) is [var m, ..] ? (m.Agent, m.Model) : null;

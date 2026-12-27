@@ -564,8 +564,8 @@ public partial class MainWindowViewModel : ObservableObject
             commands.Add(new("Terminal", "Command", "slanted", ToggleTerminal));
             commands.Add(new("Changes and plan", "Command", "pentagon", ToggleSide));
             var memory = new Nexus.Core.History.TeamMemory(Current.Model.ProjectPath).Folder;
-            if (Directory.Exists(memory))
-                commands.Add(new("Team memory", "Folder", "flower", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(memory) { UseShellExecute = true })?.Dispose()));
+            if (Directory.Exists(memory) && new DirectoryInfo(memory).LinkTarget is null)
+                commands.Add(new("Team memory", "Folder", "flower", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(memory + Path.DirectorySeparatorChar) { UseShellExecute = true })?.Dispose()));
         }
         var all = _sessions.Values.OrderByDescending(s => s.NeedsYou).ThenByDescending(s => s.Model.UpdatedAt)
             .Select(s => new PaletteItem(s.Title, s.ProjectName, s.Shape, () => Open(s)))

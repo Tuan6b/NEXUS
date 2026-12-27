@@ -217,6 +217,19 @@ public sealed class AnyProjectTests : IDisposable
         Assert.Equal("old", File.ReadAllText(Path.Combine(tree, "index.html")).Trim());
         Assert.True(File.Exists(Path.Combine(tree, "app.js")));
 
+        // Test tools hide their own folders from git, which is not the agent's doing. When it does the same, it is.
+        ctx = ctx with { OwnsFiles = ["app.js", "package.json"] };
+        Assert.True((await Check(new() { Test = OperatingSystem.IsWindows() ? "mkdir .cache\necho *> \".cache\\.gitignore\"" : "mkdir .cache\necho '*' > .cache/.gitignore" })).Success);
+        Assert.True(File.Exists(Path.Combine(tree, ".cache", ".gitignore")));
+        Assert.True((await Check(null)).Success);
+        Put(tree, "lib/evil.js", "x");
+        Put(tree, "lib/.gitignore", "*");
+        var hidden = await Check(null);
+        Assert.Equal(FailureKind.ScopeViolation, hidden.Kind);
+        Assert.Contains("lib/.gitignore", hidden.Error);
+        Assert.DoesNotContain(".cache", hidden.Error);
+        Directory.Delete(Path.Combine(tree, "lib"), true);
+
         // "**" is everything the agent made, not the worktree's own .git or what was installed
         Put(tree, "node_modules/x/y.js", "x");
         var merged = await WorktreeMerger.MergeAsync(Site, tree, ["**"], await Git(Site, "rev-parse", "HEAD"), "nexus: merge all", default);

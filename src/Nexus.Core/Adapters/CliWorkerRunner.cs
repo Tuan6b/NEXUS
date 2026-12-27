@@ -118,8 +118,9 @@ internal static class CliWorkerRunner
             Success: false,
             DiffPath: null,
             RawStdout: stdout,
-            Error: $"Agent exited (code {process.ExitCode}) without reporting completion via MCP. " +
-                   $"stderr: {(stderr.Trim() is { Length: > 0 } said ? said : ErrorIn(stdout))}",
+            // It ends up in the log and the conversation, and a provider may quote the key it refused.
+            Error: Guard.GuardRules.Redact($"Agent exited (code {process.ExitCode}) without reporting completion via MCP. " +
+                   $"stderr: {(stderr.Trim() is { Length: > 0 } said ? said : ErrorIn(stdout))}"),
             Kind: Quality.WorkerVerifier.IsQuota("", stdout + stderr) ? FailureKind.Quota : FailureKind.NoReport);
     }
 }

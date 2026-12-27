@@ -12,7 +12,7 @@ public static class WorkerVerifier
         TaskExecutionContext context, string? diffPath, QualityGate gate, CancellationToken ct)
     {
         var id = context.TaskId;
-        var changed = await WorktreeScopeGuard.GetChangedFilesAsync(context.WorktreePath, context.BaselineHash, ct);
+        var changed = await WorktreeScopeGuard.GetAgentFilesAsync(context.WorktreePath, context.BaselineHash, ct);
 
         // The coordinator's test is the spec — an agent that edits it to go green is rejected
         // outright. Checked explicitly because the test may sit inside owns_files.
@@ -35,6 +35,7 @@ public static class WorkerVerifier
         if (!maven && result.Ran)
             await WorktreeScopeGuard.RestoreAsync(context.WorktreePath, context.BaselineHash,
                 (await WorktreeScopeGuard.GetChangedFilesAsync(context.WorktreePath, context.BaselineHash, ct)).Except(changed).ToList(), ct);
+        if (result.Ran) await WorktreeScopeGuard.NoteLeftBehindAsync(context.WorktreePath, ct);
         if (!result.Ran && changed.Count == 0 && context.Role == Domain.Roles.Builder)
             result = new(false, "report_done was called, but no file was created or changed.");
         return new AgentRunResult(id, result.Passed, diffPath, result.Log, result.Passed ? null : result.Log,

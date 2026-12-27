@@ -244,7 +244,7 @@ public sealed class NexusTools(
         var result = new AgentRunResult(task_id, true, null, "", null, Report: report.Trim(), Problems: problems && role.Checks);
         // It has no tool to change a file; this is the check that it really did not.
         if (role.Reports && context.BaselineHash.Length > 0
-            && await WorktreeScopeGuard.GetChangedFilesAsync(context.WorktreePath, context.BaselineHash, ct) is { Count: > 0 } changed)
+            && await WorktreeScopeGuard.GetAgentFilesAsync(context.WorktreePath, context.BaselineHash, ct) is { Count: > 0 } changed)
             result = new AgentRunResult(task_id, false, null, "", $"changed files although it may only report: {string.Join(", ", changed)}", FailureKind.ScopeViolation);
         if (!bridge.Complete(task_id, result, context)) return Closed(); // it moved on while this was checked
         return result.Success ? "ok" : JsonSerializer.Serialize(new { status = "rejected", reason = result.Error });

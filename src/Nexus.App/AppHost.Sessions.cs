@@ -291,8 +291,8 @@ public sealed partial class AppHost
         if (await SessionGit.PrefixAsync(s.WorkDir, turn.Token) is { Length: > 0 })
             throw new InvalidOperationException("This folder is only a part of a git repository. Open the repository's top folder to use Task mode, or use Chat here.");
         var conversation = Transcript(history) is not { Length: > 0 } earlier ? "" :
-            "\n\nEarlier in this session, so that you know what this is about. What is asked above comes first:\n<conversation>\n" +
-                (earlier.Length <= 4000 ? earlier : "…" + earlier[^4000..]) + "\n</conversation>";
+            "\n\nEarlier in this session, so that you know what this is about. What is asked above comes first:\n" +
+                TeamMemory.Quote("conversation", earlier.Length <= 4000 ? earlier : "…" + earlier[^4000..]);
         var memory = new TeamMemory(s.ProjectPath);
 
         var settings = _settings with { WorkerAdapter = s.Agent, WorkerModel = s.Model };
