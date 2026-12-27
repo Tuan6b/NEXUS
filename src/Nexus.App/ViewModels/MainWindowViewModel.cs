@@ -188,7 +188,7 @@ public partial class MainWindowViewModel : ObservableObject
     private void TasksChanged(SessionViewModel s)
     {
         foreach (var run in s.Messages.Where(m => m.IsRun))
-            run.RunState = run.Tasks.Count == 0 ? s.IsTurnRunning ? "Splitting the task and writing contracts" : ""
+            run.RunState = run.Tasks.Count == 0 ? s.IsTurnRunning ? "Deciding who is needed and splitting the work" : ""
                 : string.Join(", ", run.Tasks.GroupBy(t => t.Status).OrderBy(g => g.Key).Select(g => $"{g.Count()} {Word(g.Key)}"));
         s.Refresh();
         if (s == Current) Composer.Refresh();
@@ -563,6 +563,9 @@ public partial class MainWindowViewModel : ObservableObject
         {
             commands.Add(new("Terminal", "Command", "slanted", ToggleTerminal));
             commands.Add(new("Changes and plan", "Command", "pentagon", ToggleSide));
+            var memory = new Nexus.Core.History.TeamMemory(Current.Model.ProjectPath).Folder;
+            if (Directory.Exists(memory))
+                commands.Add(new("Team memory", "Folder", "flower", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(memory) { UseShellExecute = true })?.Dispose()));
         }
         var all = _sessions.Values.OrderByDescending(s => s.NeedsYou).ThenByDescending(s => s.Model.UpdatedAt)
             .Select(s => new PaletteItem(s.Title, s.ProjectName, s.Shape, () => Open(s)))

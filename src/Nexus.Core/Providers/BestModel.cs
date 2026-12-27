@@ -74,14 +74,15 @@ public static class BestModel
     }
 
     // Who takes over from a model that doesn't respond: the next weaker one, then one of each other
-    // provider, because a whole provider may be down. Stronger ones come last. After Claude Code the
-    // others go first: when its account is used up, that is so for all its models.
+    // provider, because a whole provider may be down. Stronger ones come later. Claude Code is always
+    // the very last: all its models share one account, which the others are there to spare.
     public static IReadOnlyList<RankedModel> Next(IReadOnlyList<RankedModel> ranked, string agent, string? model, int count = 3)
     {
         var name = NameOf(agent, model);
         var rank = ranked.FirstOrDefault(r => r.Name == name)?.Rank ?? (model is null ? null : Rank(AgentRef.ProviderOf(agent) ?? "", model));
         var rest = ranked.Where(r => r.Name != name)
-            .OrderBy(r => IsClaudeCode(agent) && IsClaudeCode(r.Agent)).ThenBy(r => rank is not null && r.Rank > rank).ToList();
-        return rest.Take(1).Concat(rest.Where(r => r.Agent != agent).DistinctBy(r => r.Agent)).Concat(rest).Distinct().Take(count).ToList();
+            .OrderBy(r => rank is not null && r.Rank > rank).ToLookup(r => IsClaudeCode(r.Agent));
+        return rest[false].Take(1).Concat(rest[false].Where(r => r.Agent != agent).DistinctBy(r => r.Agent)).Concat(rest[false]).Distinct().Take(count)
+            .Concat(rest[true].Take(1)).ToList();
     }
 }

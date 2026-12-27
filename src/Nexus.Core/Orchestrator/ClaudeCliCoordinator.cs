@@ -28,7 +28,7 @@ public sealed class ClaudeCliCoordinator : ICoordinator
 
     // Without Maven there is no interface or test written ahead of the agents: the plan itself says how the parts fit.
     private const string AnyProject =
-        " Look at the project first and build on what is there. Split the work into 2 to 5 subtasks when it can be split. " +
+        " Look at the project first and build on what is there. Use as few subtasks as the work needs: one for a small change or a change in one place, 2 to 5 only when there are parts big enough for an agent each. " +
         "Add to every subtask \"interface\": what the others can rely on, in exact terms and at most 80 words: file paths, exported names " +
         "with parameters and results, element ids, events, data formats. The agents work at the same time in separate copies and know each " +
         "other only through these, so every name one subtask uses from another must be in that other's interface. " +
@@ -96,7 +96,7 @@ public sealed class ClaudeCliCoordinator : ICoordinator
         "- test_path must be a NEW file that matches none of the Owns files: the agent edits owned files, the test is read-only.\n" +
         "- The interface file must NOT contain an implementation class.\n";
 
-    public async Task<IReadOnlyList<SubTask>> DecomposeAsync(string instruction, CancellationToken ct)
+    public async Task<TeamPlan> DecomposeAsync(string instruction, CancellationToken ct)
     {
         var prompt = $"{SystemPrompt}{(_anyProject ? AnyProject : "")}\n\nUser request: {instruction}";
         var stdout = await _processRunner(prompt, ct);
@@ -125,7 +125,6 @@ public sealed class ClaudeCliCoordinator : ICoordinator
         {
             FileName = cli,
             WorkingDirectory = workingDirectory ?? "",
-            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = System.Text.Encoding.UTF8, // not the console code page
@@ -152,20 +151,18 @@ public sealed class ClaudeCliCoordinator : ICoordinator
             psi.ArgumentList.Add("--model");
             psi.ArgumentList.Add(model);
         }
-        psi.ArgumentList.Add(prompt);
         if (cli != "opencode")
         {
-            // After the prompt: --tools takes every word that follows it.
             psi.ArgumentList.Add("--tools");
             psi.ArgumentList.Add(Roles.Planner.ClaudeTools);
             guard?.AddToClaude(psi, watch);
         }
 
+        Adapters.CliWorkerRunner.TakesPrompt(psi);
         using var turn = await Adapters.OpenCodeStart.TurnAsync(cli, ct);
         using var process = Process.Start(psi)
             ?? throw new InvalidOperationException(
                 $"Failed to start '{cli}' CLI — is it installed and in PATH?");
-        process.StandardInput.Close(); // the CLI reads it to the end first, and NEXUS's own may never end
         Adapters.ChildProcessTracker.Track(process);
 
         // Kill the child process if the caller cancels.
@@ -180,6 +177,7 @@ public sealed class ClaudeCliCoordinator : ICoordinator
         var stderrTask = process.StandardError.ReadToEndAsync(ct);
 
         var exited = process.WaitForExitAsync(ct);
+        await Adapters.CliWorkerRunner.SendPromptAsync(process, prompt, ct);
         _ = Adapters.OpenCodeStart.EndWhenUpAsync(turn, ct, watch?.Loaded ?? exited, exited);
         await exited;
         var stdout = await stdoutTask;

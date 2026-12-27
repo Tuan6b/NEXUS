@@ -5,6 +5,7 @@ using Nexus.Core.Chat;
 using Nexus.Core.Domain;
 using Nexus.Core.Guard;
 using Nexus.Core.Git;
+using Nexus.Core.History;
 using Nexus.Core.Orchestrator;
 using Nexus.Core.Pipeline;
 using Nexus.Core.Providers;
@@ -149,7 +150,11 @@ public sealed partial class AppHost
         {
             await PostAsync(ChatMessage.New(s.Id, "error", "", ex.Message));
         }
-        finally { _turns.TryRemove(s.Id, out _); }
+        finally
+        {
+            _turns.TryRemove(s.Id, out _);
+            if (!_cts.IsCancellationRequested) await SaveAsync(new TurnEndedEvent(s.Id));
+        }
     }
 
     public void Stop(string sessionId)
@@ -168,9 +173,14 @@ public sealed partial class AppHost
         var env = new Dictionary<string, string>(EnvironmentOf(s)?.Variables ?? []);
         foreach (var (k, v) in provider?.Secrets(Secrets) ?? []) env[k] = v;
 
-        // Another agent answered so far: its CLI session can't be resumed, so pass the transcript.
-        if (s.AgentSessionOwner != s.Agent && Transcript(history) is { Length: > 0 } earlier)
-            prompt = $"Conversation so far, with another assistant:\n{earlier}\n\nNow answer this:\n{prompt}";
+        // Another agent answered so far: its CLI session can't be resumed, so pass the transcript. What the
+        // team did is news to an agent that starts here, or that answered last before the team worked.
+        var starts = s.AgentSessionOwner != s.Agent;
+        var earlier = starts ? Transcript(history) : "";
+        var memory = starts || history.Reverse().TakeWhile(m => m.Role != "assistant").Any(m => m.Role == "run") ? new TeamMemory(s.ProjectPath).Digest() : "";
+        if (earlier.Length > 0) earlier = $"Conversation so far, with another assistant:\n{earlier}";
+        if (earlier.Length + memory.Length > 0)
+            prompt = string.Join("\n\n", new[] { memory, earlier, $"Now answer this:\n{prompt}" }.Where(t => t.Length > 0));
 
         var name = AgentName(s.Agent);
         ChatMessage? reply = null, tools = null;
@@ -280,9 +290,10 @@ public sealed partial class AppHost
         }
         if (await SessionGit.PrefixAsync(s.WorkDir, turn.Token) is { Length: > 0 })
             throw new InvalidOperationException("This folder is only a part of a git repository. Open the repository's top folder to use Task mode, or use Chat here.");
-        if (Transcript(history) is { Length: > 0 } earlier)
-            instruction += "\n\nEarlier in this session, so that you know what this is about. What is asked above comes first:\n<conversation>\n" +
-                (earlier.Length <= 5000 ? earlier : "…" + earlier[^5000..]) + "\n</conversation>";
+        var conversation = Transcript(history) is not { Length: > 0 } earlier ? "" :
+            "\n\nEarlier in this session, so that you know what this is about. What is asked above comes first:\n<conversation>\n" +
+                (earlier.Length <= 4000 ? earlier : "…" + earlier[^4000..]) + "\n</conversation>";
+        var memory = new TeamMemory(s.ProjectPath);
 
         var settings = _settings with { WorkerAdapter = s.Agent, WorkerModel = s.Model };
         // Fallback models are ids of the default worker's agent; they mean nothing to another one.
@@ -321,17 +332,37 @@ public sealed partial class AppHost
 
         // Keeps the run's own worktrees out of the session's status, commits and cleanup.
         var nexusDir = Directory.CreateDirectory(Path.Combine(s.WorkDir, ".nexus")).FullName;
-        await File.WriteAllTextAsync(Path.Combine(nexusDir, ".gitignore"), "*\n", turn.Token);
+        TeamMemory.KeepOutOfGit(nexusDir);
 
         var run = ChatMessage.New(s.Id, "run", coordinator is BackupCoordinator ? AgentName("claude") : coordinator is ClaudeCliCoordinator c ? AgentName(c.Cli) : "Built-in stub",
             Guid.NewGuid().ToString("N"));
         await PostAsync(run);
         // The app's token, not the turn's: the run outlives this method and must end with the app.
         using var stop = turn.Token.Register(() => _orchestrator.StopRun(run.Text));
-        await _orchestrator.SubmitAsync(instruction, _cts.Token,
+        var done = await _orchestrator.SubmitAsync(instruction, _cts.Token,
             new RunTarget(coordinator, worker, new ShadowRepo(nexusDir), s.WorkDir, settings, team, helpers,
-                await NextAsync(worker, settings.WorkerModel, ranked, settings)), run.Text);
+                await NextAsync(worker, settings.WorkerModel, ranked, settings), new(conversation, memory.Digest(), memory.Reports())), run.Text);
         // SubmitAsync returns once agents are starting; from here StopRun ends it, not this turn.
+        try { memory.Remember(done.Remember); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log($"Could not write the team's memory in {s.ProjectPath}: {ex.Message}"); }
+        if (done.Builders == 0 && done.Called.Length == 0)
+            await PostAsync(run with { Role = "assistant", Text = done.Answer.Length > 0 ? done.Answer : GoesOn(done) });
+        else
+        {
+            if (done.Answer.Length > 0) await PostAsync(ChatMessage.New(s.Id, "assistant", run.Author, done.Answer));
+            if (Team(done) is { Length: > 0 } who) await PostAsync(ChatMessage.New(s.Id, "note", "", who));
+        }
+    }
+
+    private static string GoesOn(Submitted d) => d.Continued.Length == 0 ? "" :
+        $"{string.Join(", ", d.Continued)}: {(d.Continued.Length == 1 ? "the agent that made it goes" : "the agents that made them go")} on with this. {(d.Continued.Length == 1 ? "Its" : "Their")} work was not approved yet, so nobody new is needed.";
+
+    // Who was called and who was not, so that a check nobody made is no surprise.
+    private static string Team(Submitted d)
+    {
+        static string Names(IEnumerable<string> roles) => string.Join(", ", Roles.All.Where(r => roles.Contains(r.Id)).Select(r => r.Name.ToLowerInvariant()));
+        var called = $"{(d.Builders == 1 ? "1 builder" : $"{d.Builders} builders")}{(d.Called.Length > 0 ? ", " + Names(d.Called) : "")}";
+        return string.Join(" ", new[] { GoesOn(d), d.Skipped.Length == 0 || d.Builders == 0 ? "" : $"Called for this: {called}. Not needed: {Names(d.Skipped)}." }.Where(t => t.Length > 0));
     }
 
     // The answer to ChatMessage.NeedsGit: the session moves to the repository inside its folder, or its folder becomes one.

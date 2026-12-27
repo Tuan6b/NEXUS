@@ -20,6 +20,26 @@ internal static class CliWorkerRunner
         finally { bridge.End(context); }
     }
 
+    // The prompt goes in through standard input: Windows allows only 32,000 characters of arguments,
+    // and what the team remembers can be more. Both CLIs read it to the end first.
+    internal static void TakesPrompt(ProcessStartInfo psi) =>
+        (psi.RedirectStandardInput, psi.StandardInputEncoding) = (true, new UTF8Encoding(false));
+
+    // Call it when the output is being read already, or a full pipe stops both sides.
+    internal static async Task SendPromptAsync(Process process, string prompt, CancellationToken ct)
+    {
+        try
+        {
+            await process.StandardInput.WriteAsync(prompt.AsMemory(), ct);
+            process.StandardInput.Close();
+        }
+        catch (IOException) { } // it ended already; its exit code and error say why
+    }
+
+    // OpenCode prints what the provider answered as a line of JSON.
+    private static string ErrorIn(string stdout) => stdout.Split('\n').LastOrDefault(l => l.StartsWith("{\"type\":\"error\"", StringComparison.Ordinal)) is { } line
+        && System.Text.RegularExpressions.Regex.Matches(line, @"""message"":(""(?:[^""\\]|\\.)*"")") is [.., var m] ? System.Text.Json.JsonSerializer.Deserialize<string>(m.Groups[1].Value)! : "";
+
     private static async Task<AgentRunResult> RunOnceAsync(
         ProcessStartInfo psi, AgentTask task, WorkerReportBridge bridge, GuardWatch? watch, CancellationToken ct)
     {
@@ -27,11 +47,10 @@ internal static class CliWorkerRunner
         var spoke = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         if (openCode) bridge.BeginVerify(task.TaskId); // silence while it waits or starts is not a dead agent
         using var turn = await OpenCodeStart.TurnAsync(psi.FileName, ct);
-        psi.RedirectStandardInput = true;
+        TakesPrompt(psi);
         using var process = Process.Start(psi)
             ?? throw new InvalidOperationException(
                 $"Failed to start '{psi.FileName}' — is it installed and in PATH?");
-        process.StandardInput.Close(); // both CLIs read it to the end first, and NEXUS's own may never end
         ChildProcessTracker.Track(process);
         void Kill() { try { process.Kill(entireProcessTree: true); } catch { } }
         using var killReg = ct.Register(Kill);
@@ -56,6 +75,7 @@ internal static class CliWorkerRunner
         var stdoutTask = ReadAsync();
         var stderrTask = process.StandardError.ReadToEndAsync(ct);
         var exitTask = process.WaitForExitAsync(ct);
+        await SendPromptAsync(process, WorkerPrompt.Build(task), ct);
         var reportTask = bridge.WaitForReportAsync(task.TaskId, ct);
         async Task WaitForStartAsync()
         {
@@ -99,7 +119,7 @@ internal static class CliWorkerRunner
             DiffPath: null,
             RawStdout: stdout,
             Error: $"Agent exited (code {process.ExitCode}) without reporting completion via MCP. " +
-                   $"stderr: {stderr.Trim()}",
+                   $"stderr: {(stderr.Trim() is { Length: > 0 } said ? said : ErrorIn(stdout))}",
             Kind: Quality.WorkerVerifier.IsQuota("", stdout + stderr) ? FailureKind.Quota : FailureKind.NoReport);
     }
 }

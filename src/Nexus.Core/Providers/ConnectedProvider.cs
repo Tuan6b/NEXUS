@@ -16,9 +16,10 @@ public sealed record ConnectedProvider
     public bool Custom { get; init; }
 
     // Runs on this computer or in this network, so the code stays there. May look up the name of an address the user typed.
-    public bool IsLocal(Func<string, System.Net.IPAddress[]>? lookup = null) =>
+    // unknown: the answer when that can't be told.
+    public bool IsLocal(bool unknown, Func<string, System.Net.IPAddress[]>? lookup = null) =>
         BaseUrl is null ? Uri.TryCreate(ProviderCatalog.Find(Id)?.Api, UriKind.Absolute, out var known) && known.IsLoopback
-        : !Uri.TryCreate(BaseUrl, UriKind.Absolute, out var u) || Guard.GuardRules.IsNear(u, lookup);
+        : Uri.TryCreate(BaseUrl, UriKind.Absolute, out var u) ? Guard.GuardRules.IsNear(u, unknown, lookup) : unknown;
 
     public const string OpenAiCompatible = "@ai-sdk/openai-compatible";
     public const string CustomKey = "NEXUS_PROVIDER_KEY";

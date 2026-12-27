@@ -160,7 +160,7 @@ public sealed class AnyProjectTests : IDisposable
             Put(t.WorktreePath, "js/part.js", "half");
             Put(t.WorktreePath, "index.html", "not allowed");
             Put(t.WorktreePath, "extra.txt", "not allowed");
-            Put(t.WorktreePath, ".gitignore", "extra.txt"); // hides it from git
+            Put(t.WorktreePath, ".GitIgnore", "extra.txt\n.GitIgnore"); // hides it from git, and itself
             File.Move(Path.Combine(t.WorktreePath, "keep.txt"), Path.Combine(t.WorktreePath, "js/keep.txt"));
             return Task.FromResult(new AgentRunResult(t.TaskId, false, null, "", "quota", FailureKind.Quota));
         }
@@ -183,7 +183,7 @@ public sealed class AnyProjectTests : IDisposable
         var tree = writer.Got["room"].WorktreePath;
         Assert.Equal("old", File.ReadAllText(Path.Combine(tree, "index.html")));
         Assert.False(File.Exists(Path.Combine(tree, "extra.txt")));
-        Assert.False(File.Exists(Path.Combine(tree, ".gitignore")));
+        Assert.False(File.Exists(Path.Combine(tree, ".GitIgnore")));
         Assert.True(File.Exists(Path.Combine(tree, "keep.txt")));
         Assert.Equal("half", File.ReadAllText(Path.Combine(tree, "js/part.js")));
     }

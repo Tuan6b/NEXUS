@@ -31,7 +31,7 @@ public sealed class WorkspaceRepository(SqliteConnection conn)
 
     public Task SaveMessageAsync(ChatMessage m) => conn.ExecuteAsync(
         "INSERT INTO Messages (Id, SessionId, Role, Author, Text, At) VALUES (@Id, @SessionId, @Role, @Author, @Text, @At) " +
-        "ON CONFLICT(Id) DO UPDATE SET Text = @Text",
+        "ON CONFLICT(Id) DO UPDATE SET Role = @Role, Author = @Author, Text = @Text",
         new { m.Id, m.SessionId, m.Role, m.Author, m.Text, At = Iso(m.At) });
 
     public async Task<IReadOnlyList<ChatMessage>> LoadMessagesAsync(string sessionId) =>

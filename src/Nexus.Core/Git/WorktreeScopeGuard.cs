@@ -69,6 +69,11 @@ public static class WorktreeScopeGuard
         return changed.ToList();
     }
 
+    // .gitignore files that git itself doesn't list, because one of them says so.
+    public static async Task<IReadOnlyList<string>> HiddenIgnoreFilesAsync(string worktreePath, CancellationToken ct) =>
+        (await GitAsync(worktreePath, ["ls-files", "--others", "--ignored", "--exclude-standard", "--", ":(glob,icase)**/.gitignore"], ct))
+        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
     // Puts files back to how they were at the baseline; the ones that did not exist then are deleted.
     public static async Task RestoreAsync(string worktreePath, string baselineHash, IReadOnlyList<string> files, CancellationToken ct)
     {

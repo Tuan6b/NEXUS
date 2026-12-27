@@ -16,7 +16,7 @@ public class ClaudeCliCoordinatorTests
             """;
         var sut = Coordinator(Task.FromResult(output));
 
-        var result = await sut.DecomposeAsync("build a hotel booking system", default);
+        var result = (await sut.DecomposeAsync("build a hotel booking system", default)).SubTasks;
 
         Assert.Single(result);
         Assert.Equal("auth", result[0].ModuleName);
@@ -36,7 +36,7 @@ public class ClaudeCliCoordinatorTests
             """;
         var sut = Coordinator(Task.FromResult(output));
 
-        var result = await sut.DecomposeAsync("hotel app", default);
+        var result = (await sut.DecomposeAsync("hotel app", default)).SubTasks;
 
         Assert.Equal(2, result.Count);
         Assert.Equal("booking", result[1].ModuleName);
@@ -88,7 +88,7 @@ public class ClaudeCliCoordinatorTests
             "<<<END>>>\n";
         var sut = Coordinator(Task.FromResult(output));
 
-        var result = await sut.DecomposeAsync("task", default);
+        var result = (await sut.DecomposeAsync("task", default)).SubTasks;
 
         Assert.Single(result);
         Assert.Equal("x", result[0].ModuleName);

@@ -7,7 +7,7 @@ public sealed class BackupCoordinator(IReadOnlyList<(string Name, ICoordinator C
     private readonly TimeSpan _limit = limit ?? TimeSpan.FromMinutes(10);
     private int _current;
 
-    public Task<IReadOnlyList<SubTask>> DecomposeAsync(string instruction, CancellationToken ct) =>
+    public Task<TeamPlan> DecomposeAsync(string instruction, CancellationToken ct) =>
         AskAsync((c, t) => c.DecomposeAsync(instruction, t), ct);
 
     public Task<ContractGenerationResult?> GenerateContractAsync(SubTask subTask, CancellationToken ct) =>

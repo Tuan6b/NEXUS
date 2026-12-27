@@ -101,10 +101,18 @@ public partial class SessionViewModel(Session model) : ObservableObject
 
     public void Put(ChatMessage m)
     {
-        if (Messages.LastOrDefault(x => x.Id == m.Id) is { } known) { known.Update(m); return; }
+        if (Messages.LastOrDefault(x => x.Id == m.Id) is { } known)
+        {
+            if (known.Model.Role == m.Role) known.Update(m);
+            else Messages[Messages.IndexOf(known)] = New(m, known.IsLast); // a run that turned out to need nobody is an answer
+            return;
+        }
         if (Messages.LastOrDefault() is { } last) last.IsLast = false;
-        Messages.Add(new MessageViewModel(m) { Shape = Shapes.ForAgent(AppHost.AgentOf(m.Author.Split('\t')[0]) ?? Model.Agent), IsLast = true });
+        Messages.Add(New(m, true));
     }
+
+    private MessageViewModel New(ChatMessage m, bool last) =>
+        new(m) { Shape = Shapes.ForAgent(AppHost.AgentOf(m.Author.Split('\t')[0]) ?? Model.Agent), IsLast = last };
 
     public static string Ago(DateTimeOffset at)
     {

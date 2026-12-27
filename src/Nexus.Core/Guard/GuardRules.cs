@@ -37,7 +37,7 @@ public static class GuardRules
 
     // Files that make something run later without anybody starting it, or that loosen an agent's own limits.
     private static readonly Regex RunsLater = new(
-        @"(^|/)(\.git(/|$)|\.husky/|\.claude/(settings[^/]*\.json$|hooks/)|\.mcp\.json$|\.?opencode\.jsonc?$|\.opencode/|\.vscode/(tasks|settings)\.json$|\.idea/runconfigurations/|\.nexus/(guard|profiles)/)" +
+        @"(^|/)(\.git(/|$)|\.husky/|\.claude/(settings[^/]*\.json$|hooks/)|\.mcp\.json$|\.?opencode\.jsonc?$|\.opencode/|\.vscode/(tasks|settings)\.json$|\.idea/runconfigurations/|\.nexus/((guard|profiles|runs|chats)/|(memory|design|research)\.md$))" +
         @"|/start menu/programs/startup/|/(windowspowershell|powershell)/[^/]*profile\.ps1$|/\.(bashrc|bash_profile|zshrc|profile)$|/\.config/autostart/|/system32/(tasks|drivers)/", Rx);
 
     private static readonly Regex KeyText = new(
@@ -244,14 +244,15 @@ public static class GuardRules
     private static bool IsNetworkName(string host) =>
         !host.Contains('.') || new[] { ".local", ".internal", ".lan", ".home.arpa" }.Any(e => host.EndsWith(e, StringComparison.Ordinal));
 
-    // A server on this computer or in this network. One that can't be found counts too: nobody knows that it is not.
-    internal static bool IsNear(Uri u, Func<string, IPAddress[]>? lookup = null)
+    // A server on this computer or in this network. unknown: the answer when that can't be told.
+    internal static bool IsNear(Uri u, bool unknown, Func<string, IPAddress[]>? lookup = null)
     {
         var host = u.IdnHost.Trim('[', ']').TrimEnd('.').ToLowerInvariant();
         if (u.IsLoopback || host.EndsWith(".localhost", StringComparison.Ordinal)) return true;
         if (!IPAddress.TryParse(host, out var ip) && IsNetworkName(host)) return true;
         var ips = ip is not null ? [ip] : (lookup ?? Lookup)(host);
-        return ips.Length == 0 || ips.Any(a => IsPrivate(a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a));
+        var near = ips.Count(a => IsPrivate(a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a));
+        return ips.Length == 0 || near > 0 && near < ips.Length ? unknown : near > 0;
     }
 
     private static IPAddress[] Lookup(string host)

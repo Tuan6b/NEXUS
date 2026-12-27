@@ -211,6 +211,12 @@ public sealed class ScreenTests : IDisposable
                 M("note", "Claude Code", "Refused: write. Choose Accept edits to let it."),
                 M("error", "Claude Code", "Failed to authenticate.\n\nSign in from the terminal: claude auth login"),
             }) s.Put(m);
+            // A request that needed nobody: its card becomes the answer, in the same place
+            var card = M("run", "Claude Code", "run-1");
+            s.Put(card);
+            s.Put(card with { Role = "assistant", Text = "It is a shop." });
+            Assert.Equal(("assistant", "It is a shop."), (s.Messages.Last().Model.Role, s.Messages.Last().Model.Text));
+            Assert.Single(s.Messages, m => m.Id == card.Id);
             var ask = host.Permissions.AskAsync(s.Id, "Bash", "mvn -q test -Dtest=RedirectTest", default);
             await Until(() => s.HasAsk, "the permission card");
             vm.Side.Show(null);

@@ -12,7 +12,7 @@ internal static class WorkerPrompt
         "worktree (coordinator-generated, contract-first) — implement against them and do NOT " +
         "modify the test file. You own ONLY the files listed below; do not touch any other " +
         "file. Report progress via the 'nexus' MCP server (heartbeat, report_progress) and " +
-        "call report_done when finished, or report_failed if you cannot complete the task " +
+        "call report_done when finished, with a short summary of what you made, or report_failed if you cannot complete the task " +
         "(use reason \"QUOTA\" if you hit a usage or rate limit). " +
         "This is a one-shot, non-interactive run — do not ask for confirmation.";
 

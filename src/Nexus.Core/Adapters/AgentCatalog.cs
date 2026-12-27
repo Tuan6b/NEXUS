@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace Nexus.Core.Adapters;
 
@@ -7,9 +8,11 @@ namespace Nexus.Core.Adapters;
 // the official npm package only (NFR-S3) — the same `npm install -g` works on Windows, Linux
 // and macOS, so one command covers the per-OS requirement. agy is deliberately absent: its
 // provider no longer permits driving it in headless mode.
-public sealed record AgentCatalogEntry(string Id, string DisplayName, string Command, string NpmPackage)
+public sealed record AgentCatalogEntry(string Id, string DisplayName, string Command, string NpmPackage, int? Major = null)
 {
-    public string InstallCommandLine => $"npm install -g {NpmPackage}";
+    // Major: the only main version NEXUS can drive.
+    public string Install => Major is null ? NpmPackage : $"{NpmPackage}@{Major}";
+    public string InstallCommandLine => $"npm install -g {Install}";
     public string Source => $"npm (official): {NpmPackage}";
 }
 
@@ -17,14 +20,21 @@ public static class AgentCatalog
 {
     public static readonly AgentCatalogEntry[] Entries =
     [
-        new("opencode", "OpenCode", "opencode", "opencode-ai"),
+        new("opencode", "OpenCode", "opencode", "opencode-ai", Major: 1), // 2 has another config format and runs its agents in a background service
         new("claude", "Claude Code", "claude", "@anthropic-ai/claude-code"),
     ];
 
     public static AgentCatalogEntry Get(string id) => Entries.Single(e => e.Id == id);
 
-    public static Task<bool> IsInstalledAsync(AgentCatalogEntry entry) =>
-        CliDetector.IsInstalledAsync(entry.Command);
+    public static async Task<bool> IsInstalledAsync(AgentCatalogEntry entry) => await ProblemAsync(entry) is null;
+
+    // Why it can't be used, or null.
+    public static async Task<string?> ProblemAsync(AgentCatalogEntry entry) =>
+        await CliDetector.OutputAsync(entry.Command) is { } version ? WrongVersion(entry, version) : "Not installed";
+
+    internal static string? WrongVersion(AgentCatalogEntry entry, string output) =>
+        entry.Major is { } major && Regex.Match(output, @"(\d+)\.\d+\.\d+") is { Success: true } m && int.Parse(m.Groups[1].Value) != major
+            ? $"{m.Value} is installed, but NEXUS works only with version {major}" : null;
 
     // Claude Code says it by its exit code. An API key in the environment counts.
     public static Task<bool> IsClaudeSignedInAsync() => CliDetector.IsInstalledAsync("claude", "auth status");
@@ -45,7 +55,7 @@ public static class AgentCatalog
 
     // FR-41: run only after the developer confirmed (FR-40 — never install silently).
     public static Task<(int ExitCode, string Output)> InstallAsync(AgentCatalogEntry entry, CancellationToken ct) =>
-        NpmAsync(["install", "-g", entry.NpmPackage], ct);
+        NpmAsync(["install", "-g", entry.Install], ct);
 
     private static async Task<(int, string)> NpmAsync(string[] args, CancellationToken ct)
     {

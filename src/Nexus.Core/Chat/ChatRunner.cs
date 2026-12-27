@@ -57,6 +57,7 @@ public static class ChatRunner
             // Inline config: nothing is written into the user's folder.
             var config = OpenCodeConfig(r);
             r.Guard?.AddToOpenCode(psi, config, watch);
+            if (r.Provider is not null) OpenCodeAdapter.UseOwnConfig(psi);
             psi.Environment["OPENCODE_CONFIG_CONTENT"] = config.ToJsonString();
         }
         return psi;

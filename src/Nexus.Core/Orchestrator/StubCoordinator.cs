@@ -3,14 +3,14 @@ namespace Nexus.Core.Orchestrator;
 public sealed class StubCoordinator : ICoordinator
 {
     // Returns a canned 2-task decomposition: auth (no deps) and booking (depends on auth).
-    public Task<IReadOnlyList<SubTask>> DecomposeAsync(string instruction, CancellationToken ct)
+    public Task<TeamPlan> DecomposeAsync(string instruction, CancellationToken ct)
     {
         var tasks = new List<SubTask>
         {
             new("auth", instruction, new[] { "src/auth/**" }, Array.Empty<string>()),
             new("booking", instruction, new[] { "src/booking/**" }, new[] { "auth" })
         };
-        return Task.FromResult<IReadOnlyList<SubTask>>(tasks);
+        return Task.FromResult(new TeamPlan(tasks));
     }
 
     // Returns fake Java interface + JUnit test so the full pipeline runs offline.
@@ -48,4 +48,5 @@ public sealed class StubCoordinator : ICoordinator
         string.Concat(kebab.Split('-').Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
 }
 
-public record SubTask(string ModuleName, string Instruction, string[] OwnsFiles, string[] DependsOn, string? Worker = null, string Interface = "");
+public record SubTask(string ModuleName, string Instruction, string[] OwnsFiles, string[] DependsOn, string? Worker = null, string Interface = "",
+    string? Continues = null); // the id of finished, not yet approved work that this changes

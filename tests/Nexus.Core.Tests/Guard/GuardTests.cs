@@ -25,6 +25,13 @@ public sealed class GuardTests : IDisposable
     private Verdict Bash(string command, bool alone = false) => GuardRules.Judge("Bash", Json(new { command }), Work, alone, Own).Verdict;
     private Verdict OnFile(string tool, string path, bool alone = false) => GuardRules.Judge(tool, Json(new { file_path = path }), Work, alone, Own).Verdict;
     private Verdict Url(string url, bool alone = false) => GuardRules.Judge("WebFetch", Json(new { url }), Work, alone, Own, Names).Verdict;
+
+    // The team's memory steers later runs, so an agent can't just write to it.
+    [Theory]
+    [InlineData(".nexus/memory.md", Verdict.Ask)]
+    [InlineData(".nexus/runs/20261227-x.md", Verdict.Ask)]
+    [InlineData(".nexus/worktrees/m0/docs/memory.md", Verdict.Allow)]
+    public void The_teams_memory_changes_only_with_a_yes(string path, Verdict expected) => Assert.Equal(expected, OnFile("Write", path));
     // no real lookups in tests
     private static IPAddress[] Names(string host) => host switch
     {

@@ -32,11 +32,11 @@ public sealed class RetryLoopTests
             Events.OfType<TaskStatusChangedEvent>().Where(e => e.TaskId == id).Select(e => e.NewStatus).ToList();
     }
 
-    private sealed class FakeAdapter(Func<AgentTask, int, CancellationToken, Task<AgentRunResult>> run) : IAgentAdapter
+    private sealed class FakeAdapter(Func<AgentTask, int, CancellationToken, Task<AgentRunResult>> run, string type = "fake") : IAgentAdapter
     {
         private readonly ConcurrentDictionary<string, int> _attempts = new();
         public ConcurrentQueue<AgentTask> Calls { get; } = new();
-        public string Type => "fake";
+        public string Type => type;
         public AgentSource Source => AgentSource.Cli;
         public Task<bool> DetectInstalledAsync() => Task.FromResult(true);
 
@@ -115,6 +115,19 @@ public sealed class RetryLoopTests
         Assert.Equal("small", auth[1].Model);
     }
 
+    [Fact]
+    public async Task Claude_Code_is_the_last_to_take_over_also_after_its_own_model()
+    {
+        var sink = new RecordingSink();
+        var claude = new FakeAdapter((t, _, _) => Task.FromResult(Fail(t, FailureKind.NoReport)), "claude");
+        var other = new FakeAdapter((t, _, _) => Task.FromResult(Fail(t, FailureKind.NoReport)));
+        var stub = new StubCoordinator();
+        await new NexusOrchestrator(stub, claude, sink).SubmitAsync("x", default, new(stub, claude, null, null,
+            new NexusSettings { WorkerModel = "opus", FallbackModels = ["sonnet"], MaxRetries = 0 }, Next: [new(other, "a"), new(other, "b")]));
+        await sink.RunCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(["a", "b", "sonnet"], sink.Events.OfType<TaskMovedEvent>().Where(e => e.TaskId == "auth").Select(e => e.Model));
+    }
+
     // A model that gives no answer hands over to the next one, which may be another agent. Even with no retries left.
     [Theory]
     [InlineData(FailureKind.NoReport)]
@@ -150,7 +163,7 @@ public sealed class RetryLoopTests
     private sealed class Coordinator(Func<CancellationToken, Task> first) : ICoordinator
     {
         public int Asked;
-        public async Task<IReadOnlyList<SubTask>> DecomposeAsync(string instruction, CancellationToken ct) { Asked++; await first(ct); return []; }
+        public async Task<TeamPlan> DecomposeAsync(string instruction, CancellationToken ct) { Asked++; await first(ct); return new([]); }
         public Task<ContractGenerationResult?> GenerateContractAsync(SubTask s, CancellationToken ct) => Task.FromResult<ContractGenerationResult?>(null);
     }
 
@@ -314,12 +327,12 @@ public sealed class RetryLoopTests
         private readonly StubCoordinator _stub = new();
         public List<SubTask> ContractCalls { get; } = [];
 
-        public Task<IReadOnlyList<SubTask>> DecomposeAsync(string instruction, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<SubTask>>(
+        public Task<TeamPlan> DecomposeAsync(string instruction, CancellationToken ct) =>
+            Task.FromResult(new TeamPlan(
             [
                 new("booking", "do booking", ["src/booking/**"], ["auth"]), // dependent listed first
                 new("auth", "do auth", ["src/auth/**"], []),
-            ]);
+            ]));
 
         public Task<ContractGenerationResult?> GenerateContractAsync(SubTask subTask, CancellationToken ct)
         {
@@ -468,9 +481,9 @@ public sealed class RetryLoopTests
     private sealed class IndependentCoordinator(int count) : ICoordinator
     {
         private readonly StubCoordinator _stub = new();
-        public Task<IReadOnlyList<SubTask>> DecomposeAsync(string instruction, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<SubTask>>(Enumerable.Range(1, count)
-                .Select(i => new SubTask($"m{i}", "i", [$"src/m{i}/**"], [])).ToList());
+        public Task<TeamPlan> DecomposeAsync(string instruction, CancellationToken ct) =>
+            Task.FromResult(new TeamPlan(Enumerable.Range(1, count)
+                .Select(i => new SubTask($"m{i}", "i", [$"src/m{i}/**"], [])).ToList()));
         public Task<ContractGenerationResult?> GenerateContractAsync(SubTask subTask, CancellationToken ct) =>
             _stub.GenerateContractAsync(subTask, ct);
     }

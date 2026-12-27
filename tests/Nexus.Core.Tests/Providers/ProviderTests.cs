@@ -46,16 +46,22 @@ public class ProviderTests
     [InlineData("mine", "http://gpu-box:8000/v1", true)]
     [InlineData("mine", "http://gpu.lan:8000/v1", true)]
     [InlineData("mine", "https://home.example/v1", true)] // a public name for a machine at home
-    [InlineData("mine", "https://gone.example/v1", true)] // can't tell, so the code stays
+    [InlineData("mine", "https://gone.example/v1", null)] // can't tell
+    [InlineData("mine", "https://both.example/v1", null)]
+    [InlineData("mine", "not an address", null)]
     [InlineData("mine", "https://api.example.com/v1", false)]
     [InlineData("deepseek", null, false)]
-    public void A_model_on_the_users_own_computer_is_known_as_such(string id, string? url, bool local) =>
-        Assert.Equal(local, (P(id) with { BaseUrl = url }).IsLocal(host => host switch
+    public void A_model_on_the_users_own_computer_is_known_as_such(string id, string? url, bool? local)
+    {
+        foreach (var unknown in new[] { true, false })
+            Assert.Equal(local ?? unknown, (P(id) with { BaseUrl = url }).IsLocal(unknown, host => host switch
         {
             "home.example" => [System.Net.IPAddress.Parse("192.168.1.9")],
             "gone.example" => [],
+            "both.example" => [System.Net.IPAddress.Parse("192.168.1.9"), System.Net.IPAddress.Parse("93.184.215.14")],
             _ => [System.Net.IPAddress.Parse("93.184.215.14")],
         }));
+    }
 
     [Fact]
     public void A_silent_model_is_followed_by_the_next_one_and_then_by_another_provider()
@@ -68,8 +74,17 @@ public class ProviderTests
         Assert.Contains(next, m => m.Agent == "api:moonshotai");
         Assert.DoesNotContain(BestModel.Next(ranked, "claude", null), m => m.Model == "opus"); // what Claude Code uses without a choice
         Assert.Equal("sonnet", BestModel.Next(BestModel.Ranked(true, []), "claude", "opus")[0].Model);
-        Assert.Equal(["haiku", "opus"], BestModel.Next(BestModel.Ranked(true, []), "claude", "sonnet").Select(m => m.Model)); // weaker before stronger
+        Assert.Equal("haiku", BestModel.Next(BestModel.Ranked(true, []), "claude", "sonnet")[0].Model); // weaker before stronger
+        // Claude Code only when nobody else is left, however strong it is
+        Assert.Equal([false, true], BestModel.Next(ranked, "api:moonshotai", "kimi-k3.1-pro").Select(m => m.Agent == "claude"));
     }
+
+    [Theory]
+    [InlineData("opencode", "1.19.6\n", true)]
+    [InlineData("opencode", "opencode v2.6.7", false)]
+    [InlineData("claude", "2.1.0 (Claude Code)", true)]
+    public void Only_an_OpenCode_that_NEXUS_can_drive_counts_as_installed(string id, string says, bool usable) =>
+        Assert.Equal(usable, Nexus.Core.Adapters.AgentCatalog.WrongVersion(Nexus.Core.Adapters.AgentCatalog.Get(id), says) is null);
 
     [Fact]
     public void Auto_picks_the_strongest_model_that_can_be_used()

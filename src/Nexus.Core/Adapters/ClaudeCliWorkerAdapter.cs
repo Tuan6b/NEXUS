@@ -52,7 +52,6 @@ public sealed class ClaudeCliWorkerAdapter : IAgentAdapter
             CreateNoWindow = true
         };
         psi.ArgumentList.Add("-p");
-        psi.ArgumentList.Add(WorkerPrompt.Build(task));
         foreach (var a in (string[])["--output-format", "stream-json", "--verbose", "--include-partial-messages"]) psi.ArgumentList.Add(a);
         psi.ArgumentList.Add("--mcp-config");
         var mcp = System.Text.Json.Nodes.JsonNode.Parse(_mcpConfigJson)!;

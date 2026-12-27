@@ -191,7 +191,8 @@ public sealed class NexusTools(
     public async Task<string> ReportDone(
         [Description("Task ID")] string task_id,
         CancellationToken ct,
-        [Description("Optional: path to a diff file; NEXUS diffs the worktree itself")] string? diff_path = null)
+        [Description("Optional: path to a diff file; NEXUS diffs the worktree itself")] string? diff_path = null,
+        [Description("What you made and what the next agent must know about it, in at most 3 sentences")] string? summary = null)
     {
         if (Refuse(task_id) is { } no) return no;
         var context = bridge.GetContext(task_id);
@@ -214,6 +215,7 @@ public sealed class NexusTools(
             // watchdog's verify exemption is never lifted.
             result = new AgentRunResult(task_id, false, null, "", $"verification error: {ex.Message}", FailureKind.NoReport);
         }
+        if (result.Success && summary?.Trim() is { Length: > 0 } made) result = result with { Report = made.Length <= 600 ? made : made[..600] };
         if (!bridge.Complete(task_id, result, context)) return Closed(); // it moved on while this was checked
 
         return result.Success

@@ -397,8 +397,9 @@ public partial class SettingsViewModel : ObservableObject
         foreach (var a in Agents)
         {
             a.IsEnabled = !Host.Settings.DisabledAgents.Contains(a.Entry.Id);
-            a.IsInstalled = await AgentCatalog.IsInstalledAsync(a.Entry);
-            a.State = a.IsInstalled ? $"Installed. Signs in with: {a.Entry.Command} auth login" : "Not installed";
+            var problem = await AgentCatalog.ProblemAsync(a.Entry);
+            a.IsInstalled = problem is null;
+            a.State = problem ?? $"Installed. Signs in with: {a.Entry.Command} auth login";
         }
     }
 

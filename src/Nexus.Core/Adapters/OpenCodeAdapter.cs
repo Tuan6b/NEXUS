@@ -35,7 +35,7 @@ public sealed class OpenCodeAdapter : IAgentAdapter
         _model = model;
     }
 
-    public Task<bool> DetectInstalledAsync() => CliDetector.IsInstalledAsync("opencode");
+    public Task<bool> DetectInstalledAsync() => AgentCatalog.IsInstalledAsync(AgentCatalog.Get("opencode"));
 
     public async Task<AgentRunResult> RunAsync(AgentTask task, CancellationToken ct)
     {
@@ -69,17 +69,32 @@ public sealed class OpenCodeAdapter : IAgentAdapter
             psi.ArgumentList.Add("--model");
             psi.ArgumentList.Add(_provider is null ? model : $"{_provider.Id}/{model}");
         }
-        psi.ArgumentList.Add(WorkerPrompt.Build(task));
 
         var config = Config(role, _mcpPort, _provider);
         if (_bridge.GetContext(task.TaskId) is { } context)
             config["mcp"]!["nexus"]!["headers"] = new JsonObject { [WorkerReportBridge.AttemptHeader] = context.Attempt };
         _guard?.AddToOpenCode(psi, config, watch);
+        if (_provider is not null) UseOwnConfig(psi);
         psi.Environment["OPENCODE_CONFIG_CONTENT"] = config.ToJsonString();
         // OpenCode has web search only with this switch. The queries go to Exa, its search service.
         if (role.Tools.Contains("WebSearch")) psi.Environment["OPENCODE_ENABLE_EXA"] = "1";
 
         return await CliWorkerRunner.RunAsync(psi, task, _bridge, watch, ct);
+    }
+
+    // A provider connected in NEXUS brings everything along. OpenCode won't start at all with a mistake
+    // in the user's own opencode.json, so for these models it looks for that file in an empty folder.
+    internal static void UseOwnConfig(ProcessStartInfo psi)
+    {
+        var home = Path.Combine(Environment.GetEnvironmentVariable("NEXUS_HOME") is { Length: > 0 } h ? h
+            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nexus", "opencode");
+        // In a folder without this OpenCode first installs its plugin package from npm, which can take
+        // longer than the silence after which the next model takes over. NEXUS's plugin doesn't need it.
+        var folder = Directory.CreateDirectory(Path.Combine(home, "opencode", "node_modules")).Parent!.FullName;
+        var locked = Path.Combine(folder, "package-lock.json");
+        try { if (!File.Exists(locked)) File.WriteAllText(locked, """{"packages":{"":{"dependencies":{"@opencode-ai/plugin":"*"}}}}"""); }
+        catch (IOException) { } // another agent that starts now writes the same
+        psi.Environment["XDG_CONFIG_HOME"] = home;
     }
 
     // Passed inline (OPENCODE_CONFIG_CONTENT), which wins over the project's own config: nothing is

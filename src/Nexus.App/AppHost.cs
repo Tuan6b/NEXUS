@@ -219,8 +219,9 @@ public sealed partial class AppHost : IAsyncDisposable
     // Whoever chose a model on their own computer may not want the code to leave it: then only such a model takes over.
     public static IReadOnlyList<RankedModel> StayLocal(IReadOnlyList<RankedModel> ranked, string agent, NexusSettings s)
     {
-        bool Local(string a) => s.Providers.Any(p => AgentRef.ApiPrefix + p.Id == a && p.IsLocal());
-        return Local(agent) ? ranked.Where(r => Local(r.Agent)).ToList() : ranked;
+        // In doubt the code stays: the first model counts as local then, and those that could follow do not.
+        bool Local(string a, bool unknown) => s.Providers.Any(p => AgentRef.ApiPrefix + p.Id == a && p.IsLocal(unknown));
+        return Local(agent, true) ? ranked.Where(r => Local(r.Agent, false)).ToList() : ranked;
     }
 
     private async Task<IReadOnlyList<Worker>> NextAsync(IAgentAdapter adapter, string? model, IReadOnlyList<RankedModel> ranked, NexusSettings s)
@@ -233,16 +234,16 @@ public sealed partial class AppHost : IAsyncDisposable
         return next;
     }
 
-    // FR-36 coordinator, with the ones that step in when it fails: Claude's next model, and with "auto" OpenCode.
+    // FR-36 coordinator, with the ones that step in when it fails: with "auto" OpenCode, and last Claude's next model.
     private async Task<ICoordinator?> SelectCoordinatorAsync(string choice, NexusSettings s, string? projectRoot, Action<string> moved)
     {
         var first = await SelectCoordinatorAsync(choice, s, projectRoot);
         if (first is not ClaudeCliCoordinator { Cli: "claude" }) return first;
         var all = new List<(string, ICoordinator)> { ("Claude Code", first) };
-        if (BestModel.NameOf("claude", s.CoordinatorModel) != BestModel.NameOf("claude", "sonnet"))
-            all.Add(("Claude Code, sonnet", new ClaudeCliCoordinator("sonnet", workingDirectory: projectRoot, guard: _guard)));
         // Its own default model: CoordinatorModel is a name for Claude Code here.
         if (choice == "auto" && await UsableAsync("opencode", s)) all.Add(("OpenCode", new ClaudeCliCoordinator(null, cli: "opencode", workingDirectory: projectRoot, guard: _guard)));
+        if (BestModel.NameOf("claude", s.CoordinatorModel) != BestModel.NameOf("claude", "sonnet"))
+            all.Add(("Claude Code, sonnet", new ClaudeCliCoordinator("sonnet", workingDirectory: projectRoot, guard: _guard)));
         return new BackupCoordinator(all, moved);
     }
 
@@ -431,6 +432,9 @@ public sealed partial class AppHost : IAsyncDisposable
             case ProjectRemovedEvent e: await _workspace.RemoveProjectAsync(e.Path); break;
             case SessionSavedEvent e: await _workspace.SaveSessionAsync(e.Session); break;
             case MessageSavedEvent e: await _workspace.SaveMessageAsync(e.Message); break;
+            case TurnEndedEvent e:
+                await RememberAsync(e.SessionId, async (memory, s) => memory.SaveChat(s, await _workspace.LoadMessagesAsync(s.Id)));
+                break;
 
             case TaskContextSavedEvent e:
                 await _contextRepo.UpsertAsync(e.Context);
@@ -450,6 +454,7 @@ public sealed partial class AppHost : IAsyncDisposable
                     // Starting the liveness clock at spawn — otherwise a task that started just
                     // before a scan has no heartbeat yet and would be falsely orphaned.
                     if (e.NewStatus == TaskStatus.Running) _watchdog?.RecordHeartbeat(e.TaskId);
+                    if (e.NewStatus is not (TaskStatus.Pending or TaskStatus.Running or TaskStatus.Orphaned)) await RememberRunAsync(existing.RunId);
                     // UC-07 step 6: the dev's decision goes into the run's JSON history.
                     if (e.NewStatus is TaskStatus.Merged or TaskStatus.Rejected)
                         await ExportRunHistoryAsync(existing.RunId);
@@ -461,6 +466,11 @@ public sealed partial class AppHost : IAsyncDisposable
                 {
                     await _taskRepo.UpsertAsync(reported with { Report = e.Report });
                     TaskReported?.Invoke(e.TaskId, e.Report);
+                    if (Roles.Get(reported.Role).Early && await _guardRepo.SessionOfAsync(e.TaskId) is { } where)
+                    {
+                        var request = (await _contextRepo.LoadAllAsync()).FirstOrDefault(c => c.TaskId == e.TaskId)?.Instruction ?? "";
+                        await RememberAsync(where, (memory, _) => { memory.SaveReport(reported.Role, request, e.Report); return Task.CompletedTask; });
+                    }
                 }
                 break;
 
@@ -488,6 +498,15 @@ public sealed partial class AppHost : IAsyncDisposable
                     static string Who(string agent, string? model) => model is null ? AgentName(agent) : $"{AgentName(agent)}, {model}";
                     var name = moved.Role == Roles.Builder ? moved.Id : $"the {Roles.Get(moved.Role).Name.ToLowerInvariant()}'s work";
                     var text = $"{Who(moved.AgentId, moved.Model)} {e.Why}. {Who(e.AgentId, e.Model)} takes over {name}.";
+                    Log(text);
+                    if (await _guardRepo.SessionOfAsync(e.TaskId) is { } home) _ = PostAsync(ChatMessage.New(home, "note", "", text));
+                }
+                break;
+
+            case TaskNoteEvent e:
+                if (await _taskRepo.GetByIdAsync(e.TaskId) is { } noted)
+                {
+                    var text = $"{(noted.Role == Roles.Builder ? noted.Id : Roles.Get(noted.Role).Name)}: {AgentName(noted.AgentId)} {e.Text}";
                     Log(text);
                     if (await _guardRepo.SessionOfAsync(e.TaskId) is { } home) _ = PostAsync(ChatMessage.New(home, "note", "", text));
                 }
@@ -575,6 +594,29 @@ public sealed partial class AppHost : IAsyncDisposable
         _agents[id] = agent;
         await _agentRepo.UpsertAsync(agent);
         AgentRegistered?.Invoke(agent);
+    }
+
+    // The project's .nexus folder. If it can't be written, the work still goes on.
+    private async Task RememberAsync(string sessionId, Func<TeamMemory, Session, Task> write)
+    {
+        if ((await _workspace.LoadSessionsAsync()).FirstOrDefault(s => s.Id == sessionId) is not { ProjectPath.Length: > 0 } session) return;
+        try { await write(new TeamMemory(session.ProjectPath), session); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log($"Could not write the team's memory in {session.ProjectPath}: {ex.Message}"); }
+    }
+
+    // Whenever everyone in a run has settled, and again when the user approves or rejects.
+    private async Task RememberRunAsync(string runId)
+    {
+        if (runId.Length == 0 || await _runMetaRepo.GetByIdAsync(runId) is not { } meta) return;
+        var tasks = (await _taskRepo.LoadAllAsync()).Where(t => t.RunId == runId).ToList();
+        if (tasks.Any(t => t.Status is TaskStatus.Pending or TaskStatus.Running or TaskStatus.Orphaned)
+            || await _guardRepo.SessionOfAsync(tasks[0].Id) is not { } session) return;
+        var asked = (await _contextRepo.LoadAllAsync()).ToDictionary(c => c.TaskId, c => c.Instruction);
+        await RememberAsync(session, (memory, s) =>
+        {
+            memory.SaveRun(runId, meta.StartedAt, s, meta.Instruction, tasks.Select(t => (t, asked.GetValueOrDefault(t.Id, ""))).ToList());
+            return Task.CompletedTask;
+        });
     }
 
     // FR-46: one JSON file per run, rewritten as task statuses settle (approve/reject).
