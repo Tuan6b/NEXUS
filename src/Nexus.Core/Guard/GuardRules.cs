@@ -37,7 +37,7 @@ public static class GuardRules
 
     // Files that make something run later without anybody starting it, or that loosen an agent's own limits.
     private static readonly Regex RunsLater = new(
-        @"(^|/)(\.git/(hooks/|config$)|\.husky/|\.claude/(settings[^/]*\.json$|hooks/)|\.mcp\.json$|\.?opencode\.jsonc?$|\.opencode/|\.vscode/(tasks|settings)\.json$|\.idea/runconfigurations/|\.nexus/(guard|profiles)/)" +
+        @"(^|/)(\.git(/|$)|\.husky/|\.claude/(settings[^/]*\.json$|hooks/)|\.mcp\.json$|\.?opencode\.jsonc?$|\.opencode/|\.vscode/(tasks|settings)\.json$|\.idea/runconfigurations/|\.nexus/(guard|profiles)/)" +
         @"|/start menu/programs/startup/|/(windowspowershell|powershell)/[^/]*profile\.ps1$|/\.(bashrc|bash_profile|zshrc|profile)$|/\.config/autostart/|/system32/(tasks|drivers)/", Rx);
 
     private static readonly Regex KeyText = new(
@@ -103,9 +103,12 @@ public static class GuardRules
         if (Str(input, "url") is { Length: > 0 } url) j = Worst(j, Address(url, alone, ownAddress, lookup));
 
         // OpenCode's patch tool names its files inside the patch.
-        var patch = Str(input, "patchText");
-        foreach (Match m in Regex.Matches(patch, @"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$", RegexOptions.Multiline))
-            j = Worst(j, FileUse(m.Groups[1].Value.Trim(), true, workDir, alone));
+        var patch = Str(input, "patchText").ReplaceLineEndings("\n");
+        var files = Regex.Matches(patch, @"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$", RegexOptions.Multiline);
+        foreach (Match m in files) j = Worst(j, FileUse(m.Groups[1].Value.Trim(), true, workDir, alone));
+        // OpenCode may read a header this doesn't: then nobody has judged that file.
+        if (patch.Length > 0 && (files.Count == 0 || files.Count != Regex.Count(patch, @"^\s*\*\*\*.*\b(file\b(?!\s*$)|move\b)", RegexOptions.Multiline | RegexOptions.IgnoreCase)))
+            j = Worst(j, new(Verdict.Ask, "changes a file it does not name clearly"));
 
         var writes = tool is "edit" or "write" or "multiedit" or "notebookedit" or "patch" or "apply_patch";
         if (!writes && tool is not ("read" or "glob" or "grep" or "list" or "ls")) return j;

@@ -14,7 +14,7 @@ public sealed record NexusSettings
     public int MaxRetries { get; init; } = 3;           // FR-25
     public string WorkerAdapter { get; init; } = "auto"; // auto | opencode | claude | stub | api:<provider>
     public string? WorkerModel { get; init; }           // FR-37, null = CLI default
-    public string[] FallbackModels { get; init; } = []; // FR-26 quota failover order
+    public string[] FallbackModels { get; init; } = []; // FR-26: who takes over first
     public string? CoordinatorModel { get; init; }      // FR-36, null = CLI default
     public string CoordinatorAdapter { get; init; } = "auto"; // FR-36: auto | claude | opencode | stub
     public string[] DisabledAgents { get; init; } = [];  // FR-42: catalog ids "auto" must skip
@@ -23,6 +23,7 @@ public sealed record NexusSettings
     // once with different models. The coordinator gives each subtask to one of them.
     public TeamMember[] Team { get; init; } = [];
     public RoleChoice[] Roles { get; init; } = [];      // only what differs from the default
+    public int RolesPerModel { get; init; } = 2;        // how many roles may use one model before Auto takes the next
     public bool Guard { get; init; } = true;
 
     public RoleChoice RoleOf(string id) => Roles.FirstOrDefault(r => r.Role == id) ?? new RoleChoice { Role = id };
@@ -87,6 +88,7 @@ public sealed record NexusSettings
         var errors = new List<string>();
         if (MaxConcurrent is < 1 or > 20) errors.Add("Max concurrent agents must be between 1 and 20.");
         if (MaxRetries is < 0 or > 10) errors.Add("Max retries must be between 0 and 10.");
+        if (RolesPerModel is < 1 or > 5) errors.Add("Roles per model must be between 1 and 5.");
         if (AgentRef.ProviderOf(WorkerAdapter) is { } api)
         {
             if (Providers.All(p => p.Id != api)) errors.Add($"Worker provider '{api}' is not connected.");
@@ -125,7 +127,7 @@ public sealed record TeamMember
     public string GoodFor { get; init; } = ""; // tells the coordinator what to give it
 }
 
-// Agent null = the session's own agent and model. Auto = the best model available when the run starts.
+// Agent null = the session's own agent and model. Auto = the best models available when the run starts, shared out by RolesPerModel.
 public sealed record RoleChoice
 {
     public const string Auto = "auto";

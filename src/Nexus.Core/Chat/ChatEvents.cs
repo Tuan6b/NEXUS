@@ -103,6 +103,19 @@ public sealed class ChatStreamParser(bool claude)
         return "";
     }
 
+    private static readonly string[] Matters = ["command", "workdir", "file_path", "filePath", "path", "notebook_path", "pattern", "url", "query", "patchText"];
+    private static readonly JsonSerializerOptions Readable = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    // What the user says yes to, and what "Always allow" remembers. The agent writes the input, so
+    // when more than one field matters all of it is shown: "ls" must not hide the file next to it.
+    public static string Exact(JsonElement input)
+    {
+        if (input.ValueKind != JsonValueKind.Object) return input.ToString();
+        var found = input.EnumerateObject().Where(p => Matters.Contains(p.Name)).Take(2).ToList();
+        return found is [var only] && only.Value.ValueKind == JsonValueKind.String && only.Value.GetString() is { Length: > 0 } v
+            ? v : JsonSerializer.Serialize(input, Readable);
+    }
+
     private static string Str(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
     private static int Int(JsonElement e, string name) =>

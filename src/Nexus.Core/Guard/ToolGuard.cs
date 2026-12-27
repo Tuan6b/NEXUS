@@ -35,6 +35,8 @@ public sealed class GuardWatch : IDisposable
         LastReason = j.Reason;
         if (j.Severe && Interlocked.Increment(ref _severe) == ToolGuard.Limit) _stop.Cancel();
     }
+    // Its task is finished or went to someone else: whatever it still tries is refused.
+    public void Close() => Dispose();
     public void Dispose() => _closed(Ticket);
 }
 
@@ -62,7 +64,10 @@ public sealed class ToolGuard(PermissionBroker permissions, string folder)
     public async Task<string> AnswerAsync(string ticket, JsonElement call, CancellationToken ct)
     {
         var claude = call.ValueKind == JsonValueKind.Object && call.TryGetProperty("hook_event_name", out _);
-        if (!_open.TryGetValue(ticket, out var w)) return Answer("deny", "NEXUS does not know this agent.");
+        // Too late: its task ended or moved. "continue" makes Claude Code end its whole run, not just this call.
+        if (!_open.TryGetValue(ticket, out var w))
+            return claude ? new JsonObject { ["continue"] = false, ["stopReason"] = Adapters.WorkerReportBridge.Closed, ["hookSpecificOutput"] = Decision("deny", Adapters.WorkerReportBridge.Closed) }.ToJsonString()
+                : Answer("deny", Adapters.WorkerReportBridge.Closed);
         w.Hello();
         Alive?.Invoke(w.Owner);
         var tool = Text(call, "tool_name");
@@ -74,7 +79,7 @@ public sealed class ToolGuard(PermissionBroker permissions, string folder)
         catch (Exception ex) { j = new(Verdict.Block, $"could not be checked ({ex.GetType().Name})"); }
         if (j.Verdict == Verdict.Allow) return "{}";
 
-        var detail = ChatStreamParser.Describe(input) is { Length: > 0 } d ? d : input.ToString();
+        var detail = ChatStreamParser.Exact(input);
         var yes = j.Verdict == Verdict.Ask && await permissions.AskAsync(w.Owner, tool, detail, ct, j.Reason);
         Noticed?.Invoke(new(DateTimeOffset.UtcNow, w.Owner, w.Agent, tool, GuardRules.Redact(detail), j.Reason,
             yes ? "allowed" : j.Verdict == Verdict.Ask ? "refused" : "blocked"));
@@ -83,8 +88,10 @@ public sealed class ToolGuard(PermissionBroker permissions, string folder)
         if (j.Verdict == Verdict.Block) w.Blocked(j);
         return Answer("deny", $"The NEXUS guard refused this: it {j.Reason}. Do not try to get around it. Find a safe way or say what you need.");
 
+        static JsonObject Decision(string decision, string why) =>
+            new() { ["hookEventName"] = "PreToolUse", ["permissionDecision"] = decision, ["permissionDecisionReason"] = why };
         string Answer(string decision, string why) => claude
-            ? new JsonObject { ["hookSpecificOutput"] = new JsonObject { ["hookEventName"] = "PreToolUse", ["permissionDecision"] = decision, ["permissionDecisionReason"] = why } }.ToJsonString()
+            ? new JsonObject { ["hookSpecificOutput"] = Decision(decision, why) }.ToJsonString()
             : new JsonObject { ["block"] = why }.ToJsonString();
     }
 
@@ -145,7 +152,23 @@ public sealed class ToolGuard(PermissionBroker permissions, string folder)
         })).json();
         export const NexusGuard = async () => {
           await ask({}).catch(() => {});
+          let last = 0, writing;
+          const alive = () => { last = Date.now(); ask({}).catch(() => {}); };
           return {
+            // A piece of an answer arrived: the model is alive.
+            event: async ({ event }) => {
+              const piece = event.type.startsWith("message.part.");
+              if (!piece && event.type !== "session.status" && event.type !== "session.error") return;
+              clearInterval(writing);
+              if (!piece) return;
+              if (Date.now() - last >= 10000) alive();
+              // OpenCode says that a tool call has begun, then nothing until it is complete. One that
+              // writes a long file takes minutes, so it gets 5 before its silence counts.
+              if (event.properties?.part?.state?.status !== "pending") return;
+              let left = 30;
+              writing = setInterval(() => left-- > 0 ? alive() : clearInterval(writing), 10000);
+              writing.unref?.();
+            },
             "tool.execute.before": async (input, output) => {
               let answer;
               try { answer = await ask({ tool_name: input.tool, tool_input: output.args }); }

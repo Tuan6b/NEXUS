@@ -53,8 +53,12 @@ public sealed class ClaudeCliWorkerAdapter : IAgentAdapter
         };
         psi.ArgumentList.Add("-p");
         psi.ArgumentList.Add(WorkerPrompt.Build(task));
+        foreach (var a in (string[])["--output-format", "stream-json", "--verbose", "--include-partial-messages"]) psi.ArgumentList.Add(a);
         psi.ArgumentList.Add("--mcp-config");
-        psi.ArgumentList.Add(_mcpConfigJson);
+        var mcp = System.Text.Json.Nodes.JsonNode.Parse(_mcpConfigJson)!;
+        if (_bridge.GetContext(task.TaskId) is { } context && mcp["mcpServers"]?["nexus"] is { } nexus)
+            nexus["headers"] = new System.Text.Json.Nodes.JsonObject { [WorkerReportBridge.AttemptHeader] = context.Attempt };
+        psi.ArgumentList.Add(mcp.ToJsonString());
         psi.ArgumentList.Add("--strict-mcp-config"); // only NEXUS's, not the user's other servers
         psi.ArgumentList.Add("--tools");
         psi.ArgumentList.Add(role.ClaudeTools);

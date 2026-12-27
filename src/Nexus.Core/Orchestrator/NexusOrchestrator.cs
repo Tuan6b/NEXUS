@@ -15,14 +15,17 @@ public sealed record TaskRunInfo(
 
 // One agent with one model. The same agent can be here several times with different models:
 // every task gets a process and a worktree of its own, so they all run side by side.
+// When it doesn't respond, its task goes to the first of Fallbacks (other models of the same agent), then of Next.
 public sealed record Worker(
-    IAgentAdapter Adapter, string? Model = null, string GoodFor = "", string[]? Fallbacks = null, string[]? ScopeLimit = null);
+    IAgentAdapter Adapter, string? Model = null, string GoodFor = "", string[]? Fallbacks = null, string[]? ScopeLimit = null,
+    IReadOnlyList<Worker>? Next = null);
 
 // What one run works with. A session passes its own; without one the settings' defaults apply.
-// Team: who builds besides Adapter. Helpers: role id -> who does it; a role that is not here is off.
+// Next: who takes over from Adapter. Team: who builds besides it. Helpers: role id -> who does it; a role that is not here is off.
 public sealed record RunTarget(
     ICoordinator Coordinator, IAgentAdapter Adapter, ShadowRepo? Shadow, string? ProjectRoot, NexusSettings Settings,
-    IReadOnlyList<Worker>? Team = null, IReadOnlyDictionary<string, Worker>? Helpers = null);
+    IReadOnlyList<Worker>? Team = null, IReadOnlyDictionary<string, Worker>? Helpers = null,
+    IReadOnlyList<Worker>? Next = null);
 
 public sealed class NexusOrchestrator
 {
@@ -62,7 +65,21 @@ public sealed class NexusOrchestrator
 
     private sealed class TaskState(TaskItem item, string instruction, RunContext run, Worker worker)
     {
-        public Worker Worker { get; } = worker;
+        private readonly Worker[] _choices =
+            [worker, .. (worker.Fallbacks ?? []).Where(m => m != worker.Model).Select(m => worker with { Model = m }), .. worker.Next ?? []];
+        private int _choice, _switches;
+        public Worker Worker => _choices[_choice];
+
+        // Every choice gets one turn per round. A later round stays with the one that worked.
+        public bool TakeNextWorker()
+        {
+            if (_switches + 1 >= _choices.Length) return false;
+            _switches++;
+            _choice = (_choice + 1) % _choices.Length;
+            return true;
+        }
+        public void NewRound() => (Retries, _switches) = (0, 0);
+
         public Role Role { get; } = Roles.Get(item.Role);
         public string Context { get; set; } = "";
         public string Report { get; set; } = item.Report;
@@ -75,7 +92,6 @@ public sealed class NexusOrchestrator
         public string? InterfacePath { get; set; }
         public string? TestPath { get; set; }
         public int Retries { get; set; }
-        public int ModelIndex { get; set; }
         public CancellationTokenSource? AttemptCts { get; set; }
         public string? ResumeHint { get; set; } // first attempt after a NEXUS restart
         public bool DepsPulled { get; set; }
@@ -161,7 +177,7 @@ public sealed class NexusOrchestrator
         var helpers = target.Helpers ?? new Dictionary<string, Worker>();
         run.Notes = await RunEarlyAsync(run, helpers, instruction, ct);
 
-        IReadOnlyList<Worker> team = [DefaultWorker(target.Adapter, target.Settings), .. target.Team ?? []];
+        IReadOnlyList<Worker> team = [DefaultWorker(target.Adapter, target.Settings) with { Next = target.Next }, .. target.Team ?? []];
         var subTasks = await coordinator.DecomposeAsync(
             string.Join("\n\n", new[] { instruction, run.Notes, TeamList(team) }.Where(t => t.Length > 0)), ct);
 
@@ -349,7 +365,7 @@ public sealed class NexusOrchestrator
             run.Round = round;
             if (Volatile.Read(ref run.Working) > 0) return; // another fix came in; it starts them again
 
-            foreach (var c in checks) (c.Retries, c.ModelIndex) = (0, 0);
+            foreach (var c in checks) c.NewRound();
             var builders = TasksOf(run, r => r.Id == Roles.Builder);
             if (!run.Approved && !builders.Any(b => b.Finished))
                 foreach (var c in checks) await FailWithoutRunningAsync(c.Item.Id, "not started — there is no finished work to check", ct);
@@ -539,23 +555,24 @@ public sealed class NexusOrchestrator
                     return false;
                 }
 
-                if (result.Kind == FailureKind.Quota)
-                {
-                    // FR-26: retrying the same model on a quota error is pointless — fail over.
-                    if (s.ModelIndex >= (s.Worker.Fallbacks?.Length ?? 0))
-                        return await EscalateAsync(s, $"quota exhausted and no fallback model left: {reason}", ct);
-                    s.ModelIndex++;
-                    await _sink.PublishCriticalAsync(
-                        new ActivityEvent($"Task '{id}' hit quota — failing over to model '{CurrentModel(s)}'"), ct);
-                }
-
-                if (s.Retries >= maxRetries)
-                    return await EscalateAsync(s, $"failed after {s.Retries} retries: {reason}", ct);
-
                 if (result.Kind == FailureKind.Orphaned)
                     await _sink.PublishCriticalAsync(new TaskStatusChangedEvent(id, TaskStatus.Orphaned), ct);
 
-                s.Retries++;
+                // FR-26: the model gave no answer at all, so another one takes over. That is no retry:
+                // the new one has not failed yet. Bad work (red build, report_failed) stays with its model.
+                var silent = result.Kind switch
+                {
+                    FailureKind.Quota => "is out of quota", FailureKind.Orphaned => "did not respond",
+                    FailureKind.NoReport => "stopped without a result", _ => null,
+                };
+                if (silent is not null && s.TakeNextWorker())
+                    await _sink.PublishCriticalAsync(new TaskMovedEvent(id, s.Worker.Adapter.Type, s.Worker.Model, silent), ct);
+                else if (result.Kind == FailureKind.Quota)
+                    return await EscalateAsync(s, $"quota exhausted and no fallback model left: {reason}", ct);
+                else if (s.Retries >= maxRetries)
+                    return await EscalateAsync(s, $"failed after {s.Retries} retries: {reason}", ct);
+                else s.Retries++;
+
                 hint = await BuildResumeHintAsync(s, result, ct);
                 await _sink.PublishCriticalAsync(new TaskRetryingEvent(id, s.Retries, $"{result.Kind}: {reason}"), ct);
             }
@@ -589,7 +606,7 @@ public sealed class NexusOrchestrator
             _bridge.Register(new TaskExecutionContext(id, worktreePath, s.Baseline ?? "", s.Item.OwnsFiles,
                 s.TestPath is null ? null : [s.TestPath], s.Role.Id == Roles.Builder ? s.Worker.ScopeLimit : null, s.Role.Id, s.Run.Settings.Environment));
 
-        var agentTask = new AgentTask(id, s.Instruction, s.Item.OwnsFiles, worktreePath, hint, CurrentModel(s),
+        var agentTask = new AgentTask(id, s.Instruction, s.Item.OwnsFiles, worktreePath, hint, s.Worker.Model,
             s.InterfacePath, s.TestPath, s.Role.Id, s.Context);
 
         var agentId = AgentInfo.ForTask(id);
@@ -744,7 +761,7 @@ public sealed class NexusOrchestrator
     {
         var s = Known(taskId);
         ct = s.Run.Token(ct);
-        s.Retries = 0; // a dev-requested fix gets a fresh retry budget
+        s.NewRound(); // a dev-requested fix gets a fresh retry budget
         if (s.Role.Id == Roles.Builder)
         {
             // What the checks said, or are about to say, is about code that is changing now.
@@ -846,9 +863,6 @@ public sealed class NexusOrchestrator
                $"  test_file: {s.TestPath}\n  death_reason: {Truncate(result.Error ?? "", 3000)}\n" +
                $"  work_done: |\n{Truncate(workDone, 8000)}";
     }
-
-    private static string? CurrentModel(TaskState s) =>
-        s.ModelIndex == 0 ? s.Worker.Model : s.Worker.Fallbacks![s.ModelIndex - 1];
 
     private static string WorktreePathOf(TaskState s) =>
         s.Run.Shadow?.GetWorktreePath(s.Item.Id) ?? Path.Combine(".nexus", "worktrees", s.Item.Id);

@@ -115,6 +115,73 @@ public sealed class RetryLoopTests
         Assert.Equal("small", auth[1].Model);
     }
 
+    // A model that gives no answer hands over to the next one, which may be another agent. Even with no retries left.
+    [Theory]
+    [InlineData(FailureKind.NoReport)]
+    [InlineData(FailureKind.Quota)]
+    [InlineData(FailureKind.Orphaned)]
+    public async Task A_silent_model_hands_over_to_the_next_agent(FailureKind kind)
+    {
+        var sink = new RecordingSink();
+        var silent = new FakeAdapter((t, _, _) => Task.FromResult(Fail(t, kind)));
+        var other = new FakeAdapter((t, _, _) => Task.FromResult(Ok(t)));
+        var settings = new NexusSettings { WorkerModel = "big", FallbackModels = ["small"], MaxRetries = 0 };
+        var stub = new StubCoordinator();
+        await new NexusOrchestrator(stub, silent, sink).SubmitAsync("x", default, new(stub, silent, null, null, settings, Next: [new(other, "third")]));
+        var run = await sink.RunCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(2, run.DoneModules.Length);
+        Assert.Equal(["big", "small"], silent.Calls.Where(c => c.TaskId == "auth").Select(c => c.Model));
+        Assert.Equal("third", other.Calls.First(c => c.TaskId == "auth").Model);
+        Assert.Contains("resume_hint", other.Calls.First().ResumeHint);
+        Assert.Equal(["small", "third"], sink.Events.OfType<TaskMovedEvent>().Where(e => e.TaskId == "auth").Select(e => e.Model));
+    }
+
+    [Fact]
+    public async Task Bad_work_stays_with_its_model_and_silence_ends_when_everyone_had_a_turn()
+    {
+        var sink = new RecordingSink();
+        var adapter = new FakeAdapter((t, n, _) => Task.FromResult(Fail(t, n == 1 ? FailureKind.QualityGate : FailureKind.NoReport)));
+        await RunAsync(sink, adapter, new NexusSettings { WorkerModel = "big", FallbackModels = ["small"], MaxRetries = 1 });
+        Assert.Equal(["big", "big", "small"], adapter.Calls.Select(c => c.Model));
+        Assert.Equal(TaskStatus.Escalated, sink.StatusesOf("auth").Last());
+    }
+
+    private sealed class Coordinator(Func<CancellationToken, Task> first) : ICoordinator
+    {
+        public int Asked;
+        public async Task<IReadOnlyList<SubTask>> DecomposeAsync(string instruction, CancellationToken ct) { Asked++; await first(ct); return []; }
+        public Task<ContractGenerationResult?> GenerateContractAsync(SubTask s, CancellationToken ct) => Task.FromResult<ContractGenerationResult?>(null);
+    }
+
+    [Fact]
+    public async Task Another_coordinator_plans_when_one_hangs_or_fails()
+    {
+        var hangs = new Coordinator(ct => Task.Delay(Timeout.Infinite, ct));
+        var fails = new Coordinator(_ => throw new InvalidOperationException("exit 1"));
+        var works = new Coordinator(_ => Task.CompletedTask);
+        var notes = new List<string>();
+        var all = new BackupCoordinator([("A", hangs), ("B", fails), ("C", works)], notes.Add, TimeSpan.FromMilliseconds(100));
+        await all.DecomposeAsync("x", default);
+        await all.DecomposeAsync("x", default);
+        Assert.Equal(["A did not respond, so B plans it now.", "B could not plan this, so C plans it now."], notes);
+        Assert.Equal((1, 1, 2), (hangs.Asked, fails.Asked, works.Asked));
+
+        // Two questions that fail at the same moment move on by one, not by two
+        var both = new Coordinator(async ct => { await Task.Delay(50, ct); throw new InvalidOperationException("down"); });
+        var second = new Coordinator(_ => Task.CompletedTask);
+        var pair = new BackupCoordinator([("A", both), ("B", second), ("C", fails)], _ => { });
+        await Task.WhenAll(pair.DecomposeAsync("x", default), pair.DecomposeAsync("y", default));
+        Assert.Equal((2, 2), (both.Asked, second.Asked));
+
+        // Stop means stop, not "try the next one"; and the last one doesn't hang for ever either
+        using var stop = new CancellationTokenSource(50);
+        var last = new BackupCoordinator([("A", hangs), ("C", works)], notes.Add);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => last.DecomposeAsync("x", stop.Token));
+        await Assert.ThrowsAsync<TimeoutException>(() => new BackupCoordinator([("A", hangs)], notes.Add, TimeSpan.FromMilliseconds(50)).DecomposeAsync("x", default));
+        Assert.Equal(2, notes.Count);
+    }
+
     [Fact]
     public async Task Quota_NoFallbackLeft_EscalatesImmediately()
     {

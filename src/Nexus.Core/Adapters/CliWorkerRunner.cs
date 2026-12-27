@@ -10,7 +10,17 @@ namespace Nexus.Core.Adapters;
 // their outcome asynchronously over MCP, after NEXUS runs the quality gate.
 internal static class CliWorkerRunner
 {
+    private static readonly System.Text.RegularExpressions.Regex Talk = new(@"^\{""type"":""(stream_event|assistant|user)""");
+
     public static async Task<AgentRunResult> RunAsync(
+        ProcessStartInfo psi, AgentTask task, WorkerReportBridge bridge, GuardWatch? watch, CancellationToken ct)
+    {
+        var context = bridge.GetContext(task.TaskId);
+        try { return await RunOnceAsync(psi, task, bridge, watch, ct); }
+        finally { bridge.End(context); }
+    }
+
+    private static async Task<AgentRunResult> RunOnceAsync(
         ProcessStartInfo psi, AgentTask task, WorkerReportBridge bridge, GuardWatch? watch, CancellationToken ct)
     {
         var openCode = psi.FileName == "opencode";
@@ -33,7 +43,11 @@ internal static class CliWorkerRunner
             var all = new StringBuilder();
             while (await process.StandardOutput.ReadLineAsync(ct) is { } line)
             {
-                all.AppendLine(line);
+                // Claude Code prints every piece of an answer: a sign of life while it writes a long file.
+                // What it says is not kept, or a file about rate limits would read as one. Waiting for
+                // a provider that is down is no sign of life.
+                if (!Talk.IsMatch(line)) all.AppendLine(line);
+                if (!line.Contains("\"api_retry\"", StringComparison.Ordinal)) bridge.Spoke(task.TaskId);
                 spoke.TrySetResult();
                 if (refusal is null && openCode && ToolGuard.StartedUnguarded(watch, line)) { refusal = ToolGuard.NotLoaded; Kill(); }
             }
@@ -60,10 +74,15 @@ internal static class CliWorkerRunner
 
         if (winner == reportTask)
         {
+            watch?.Close(); // what it changes from here on would be work nobody checked
             // Agent already reported its outcome via MCP — give the process a bit to wind
             // down on its own (it may still be doing cleanup), then reclaim it if it lingers.
             await Task.WhenAny(exitTask, Task.Delay(TimeSpan.FromSeconds(15), CancellationToken.None));
-            if (!process.HasExited) Kill();
+            if (!process.HasExited)
+            {
+                Kill();
+                await Task.WhenAny(exitTask, Task.Delay(5000, CancellationToken.None)); // the next agent may start right away
+            }
 
             return await reportTask;
         }

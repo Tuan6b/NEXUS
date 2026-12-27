@@ -17,7 +17,8 @@ internal static class WorkerPrompt
         "This is a one-shot, non-interactive run — do not ask for confirmation.";
 
     private const string Guarded =
-        "NEXUS checks every tool call before it runs. If one is refused, do not try to get around it.\n";
+        "NEXUS checks every tool call before it runs. If one is refused, do not try to get around it. " +
+        "If NEXUS answers that the task is closed for you, it is done or another model has it: stop at once.\n";
 
     public static string Build(AgentTask task)
     {

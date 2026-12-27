@@ -182,6 +182,32 @@ public sealed class GuardTests : IDisposable
     }
 
     [Theory]
+    [InlineData("*** Begin Patch\n***Add File: C:/Windows/a.txt\n+x\n*** End Patch")]
+    [InlineData("*** Begin Patch\n*** Add File: a.txt\n+x\n  *** Update File : C:/Windows/a.txt\n+x")]
+    [InlineData("*** Begin Patch\n+x\n*** End Patch")]
+    public void A_patch_that_is_not_fully_understood_needs_a_yes(string patchText)
+    {
+        Assert.Equal(Verdict.Ask, GuardRules.Judge("apply_patch", Json(new { patchText }), Work, false).Verdict);
+        Assert.Equal(Verdict.Block, GuardRules.Judge("apply_patch", Json(new { patchText }), Work, true).Verdict);
+    }
+
+    [Fact]
+    public void An_ordinary_patch_runs() => Assert.Equal(Verdict.Allow, GuardRules.Judge("apply_patch",
+        Json(new { patchText = "*** Begin Patch\r\n*** Update File: a.txt\r\n*** Move to: b.txt\r\n@@\r\n-x\r\n+y\r\n*** End of File\r\n*** End Patch" }), Work, true).Verdict);
+
+    // Git runs programs named in its folder, and a worktree's .git file says where that folder is.
+    [Theory]
+    [InlineData(".git")]
+    [InlineData(".git/config.worktree")]
+    [InlineData(".git/info/attributes")]
+    public void Agents_do_not_change_git_itself(string path)
+    {
+        Assert.Equal(Verdict.Ask, OnFile("Write", path));
+        Assert.Equal(Verdict.Block, OnFile("Write", path, alone: true));
+        Assert.Equal(Verdict.Allow, OnFile("Write", ".gitignore", alone: true));
+    }
+
+    [Theory]
     [InlineData("http://metadata.google.internal./x")]
     [InlineData("http://169.254.169.254./x")]
     [InlineData("http://[::ffff:169.254.169.254]/x")]
@@ -234,7 +260,7 @@ public sealed class GuardTests : IDisposable
         Assert.Equal("deny", Decision(await guard.AnswerAsync(w.Ticket, Call("git push"), default)));
         Assert.Equal(["allowed", "allowed", "refused"], notices.Select(n => n.Outcome));
 
-        Assert.Contains("does not know", await guard.AnswerAsync("made-up", Call("echo hi"), default));
+        Assert.Contains("Stop here", await guard.AnswerAsync("made-up", Call("echo hi"), default));
         for (var i = 0; i < ToolGuard.Limit; i++)
         {
             Assert.False(w.Stopped.IsCancellationRequested);
@@ -246,6 +272,30 @@ public sealed class GuardTests : IDisposable
         Assert.Equal("deny", Decision(await guard.AnswerAsync(w.Ticket, Call("echo hi"), default)));
         guard.Enabled = false;
         Assert.Null(guard.Watch("claude", "s1", Work, false));
+    }
+
+    // The yes, and the rule "Always allow" saves, must be about what was judged, not a harmless field beside it.
+    [Fact]
+    public async Task The_question_shows_every_field_that_matters()
+    {
+        var permissions = new PermissionBroker();
+        var guard = new ToolGuard(permissions, _root) { Address = Own };
+        var asked = "";
+        permissions.Requested += r => { asked = r.Detail; permissions.Answer(r.Id, false); };
+        using var w = guard.Watch("claude", "s1", Work, alone: false)!;
+        async Task<string> Ask(string tool, object input)
+        {
+            asked = "";
+            Assert.Equal("deny", Decision(await guard.AnswerAsync(w.Ticket, Json(new { hook_event_name = "PreToolUse", tool_name = tool, tool_input = input }), default)));
+            return asked;
+        }
+
+        Assert.Equal("~/.ssh/config", await Ask("Edit", new { file_path = "~/.ssh/config", old_string = "a", new_string = "b" }));
+        Assert.Contains("~/.ssh/config", await Ask("Edit", new { command = "ls", file_path = "~/.ssh/config" }));
+        Assert.Contains("~/.ssh/*", await Ask("Glob", new { path = "src", pattern = "~/.ssh/*" }));
+        Assert.Equal("~/.ssh/n.ipynb", await Ask("NotebookEdit", new { notebook_path = "~/.ssh/n.ipynb", description = "tidy up" }));
+        // Nor may escapes hide it
+        Assert.Contains("~/.ssh", ChatStreamParser.Exact(JsonDocument.Parse("""{"path":"src","pattern":"\u007e/\u002essh"}""").RootElement));
     }
 
     [Fact]

@@ -66,6 +66,7 @@ public partial class RoleRow(Role role, Action save) : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowsAuto), nameof(ShowsModel))] private bool _isOn = true;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowsAuto), nameof(ShowsModel))] private Pick? _agent;
     [ObservableProperty] private string _model = "";
+    [ObservableProperty] private string _autoPick = "";
     public bool IsAuto => Agent?.Value == RoleChoice.Auto;
     public bool ShowsAuto => IsOn && IsAuto;   // what Auto picked, in place of the model box
     public bool ShowsModel => IsOn && !IsAuto;
@@ -435,15 +436,26 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _fallbackModels = "";
     [ObservableProperty] private string _maxConcurrent = "5";
     [ObservableProperty] private string _maxRetries = "3";
+    [ObservableProperty] private string _rolesPerModel = "2";
     [ObservableProperty] private string _roleWarning = "";
 
     public ObservableCollection<TeamRow> Team { get; } = [];
     public ObservableCollection<RoleRow> RoleRows { get; } = [];
     [ObservableProperty] private IReadOnlyList<Pick> _roleAgents = [];
-    [ObservableProperty] private string _autoPick = "";
+    private IReadOnlyList<RankedModel> _ranked = [];
 
-    private async Task FindAutoPickAsync() => AutoPick = await Host.BestModelAsync(Host.Settings) is var (agent, model)
-        ? $"{model}\n{AppHost.AgentName(agent)}" : "Same as the session: no known model is ready";
+    private async Task FindModelsAsync()
+    {
+        _ranked = await Host.RankedModelsAsync(Host.Settings);
+        ShowAutoPicks(Host.Settings);
+    }
+
+    private void ShowAutoPicks(NexusSettings s)
+    {
+        var auto = AppHost.AutoModels(s, s.DefaultAgent, null, _ranked);
+        foreach (var r in RoleRows)
+            r.AutoPick = auto.TryGetValue(r.Role.Id, out var m) ? $"{m.Model}\n{AppHost.AgentName(m.Agent)}" : "Same as the session: no known model is ready";
+    }
 
     private void LoadRoles()
     {
@@ -459,20 +471,21 @@ public partial class SettingsViewModel : ObservableObject
         FallbackModels = string.Join(", ", s.FallbackModels);
         MaxConcurrent = s.MaxConcurrent.ToString();
         MaxRetries = s.MaxRetries.ToString();
+        RolesPerModel = s.RolesPerModel.ToString();
         RoleWarning = s.CoordinatorModelWarning() ?? "";
 
         // An agent that is no longer connected stays in the list, so that nothing is changed by looking.
         Pick PickOf(IReadOnlyList<Pick> from, string id) => from.FirstOrDefault(p => p.Value == id) ?? new Pick(id, AppHost.AgentName(id));
         Team.Clear();
         foreach (var m in s.Team) Team.Add(new(SaveRoles) { Agent = PickOf(ChatAgents, m.Agent), Model = m.Model ?? "", GoodFor = m.GoodFor });
-        RoleAgents = [new("", "Same as the session"), new(RoleChoice.Auto, "Auto, best model"), .. ChatAgents];
-        _ = _main.GuardAsync(FindAutoPickAsync);
+        RoleAgents = [new("", "Same as the session"), new(RoleChoice.Auto, "Auto, best models"), .. ChatAgents];
         RoleRows.Clear();
         foreach (var r in Roles.All.Where(r => r.Id != Roles.Builder))
         {
             var c = s.RoleOf(r.Id);
             RoleRows.Add(new(r, SaveRoles) { IsOn = c.Enabled, Agent = PickOf(RoleAgents, c.Agent ?? ""), Model = c.Model ?? "" });
         }
+        _ = _main.GuardAsync(FindModelsAsync);
     }
 
     [RelayCommand]
@@ -487,10 +500,10 @@ public partial class SettingsViewModel : ObservableObject
     private void SaveRoles()
     {
         if (_loading) return;
-        if (!int.TryParse(MaxConcurrent, out var concurrent) || !int.TryParse(MaxRetries, out var retries))
+        if (!int.TryParse(MaxConcurrent, out var concurrent) || !int.TryParse(MaxRetries, out var retries) || !int.TryParse(RolesPerModel, out var perModel))
         {
             _saveNumber++; // drop a save that is still waiting with older values
-            Status = "Agents at once and retries must be whole numbers.";
+            Status = "Agents at once, retries and roles per model must be whole numbers.";
             return;
         }
         Save(s =>
@@ -500,11 +513,12 @@ public partial class SettingsViewModel : ObservableObject
                 CoordinatorAdapter = Coordinator?.Value ?? "auto", CoordinatorModel = NullIfBlank(CoordinatorModel),
                 WorkerAdapter = Worker?.Value ?? "auto", WorkerModel = NullIfBlank(WorkerModel), DefaultAgent = DefaultAgent?.Value ?? "claude",
                 FallbackModels = FallbackModels.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-                MaxConcurrent = concurrent, MaxRetries = retries,
+                MaxConcurrent = concurrent, MaxRetries = retries, RolesPerModel = perModel,
                 Team = Team.Select(t => new TeamMember { Agent = t.Agent?.Value ?? "claude", Model = NullIfBlank(t.Model), GoodFor = t.GoodFor.Trim() }).ToArray(),
                 Roles = RoleRows.Select(r => new RoleChoice { Role = r.Role.Id, Enabled = r.IsOn, Agent = NullIfBlank(r.Agent?.Value ?? ""), Model = r.IsAuto ? null : NullIfBlank(r.Model) }).ToArray(),
             };
             RoleWarning = s.CoordinatorModelWarning() ?? "";
+            ShowAutoPicks(s);
             return s;
         });
     }
@@ -517,6 +531,7 @@ public partial class SettingsViewModel : ObservableObject
     partial void OnFallbackModelsChanged(string value) => SaveRoles();
     partial void OnMaxConcurrentChanged(string value) => SaveRoles();
     partial void OnMaxRetriesChanged(string value) => SaveRoles();
+    partial void OnRolesPerModelChanged(string value) => SaveRoles();
     private static string? NullIfBlank(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
     // ── Guard ──────────────────────────────────────────────────────────────────

@@ -96,11 +96,22 @@ public sealed class NexusTools(
         [Description("Tool call id")] string? tool_use_id = null)
     {
         var session = http.HttpContext?.Request.Headers["X-Nexus-Session"].ToString() ?? "";
-        var allowed = await permissions.AskAsync(session, tool_name, ChatStreamParser.Describe(input), ct);
+        var allowed = await permissions.AskAsync(session, tool_name, ChatStreamParser.Exact(input), ct);
         return allowed
             ? JsonSerializer.Serialize(new { behavior = "allow", updatedInput = input })
             : JsonSerializer.Serialize(new { behavior = "deny", message = "The developer did not allow this." });
     }
+
+    // Agents started by NEXUS say which attempt they are. null = go on.
+    private string? Refuse(string? taskId = null)
+    {
+        var attempt = http.HttpContext?.Request.Headers[WorkerReportBridge.AttemptHeader].ToString() ?? "";
+        if (attempt.Length == 0) return null;
+        if (bridge.TaskOf(attempt) is not { } own) return Closed();
+        return taskId is null || taskId == own ? null
+            : JsonSerializer.Serialize(new { status = "error", reason = $"unknown task_id, yours is {own}" });
+    }
+    private static string Closed() => JsonSerializer.Serialize(new { status = "closed", reason = WorkerReportBridge.Closed });
 
     [McpServerTool(Name = "register")]
     [Description("Register a worker agent with NEXUS at startup.")]
@@ -109,6 +120,7 @@ public sealed class NexusTools(
         [Description("Role or adapter type (e.g. claude-cli)")] string role,
         CancellationToken ct)
     {
+        if (Refuse() is { } no) return no;
         var info = new AgentInfo(
             agent_id, role, AgentSource.Cli, AgentLiveStatus.Alive, DateTimeOffset.UtcNow);
         await sink.PublishCriticalAsync(new AgentRegisteredEvent(info), ct);
@@ -121,6 +133,7 @@ public sealed class NexusTools(
         [Description("Task ID this agent is working on")] string task_id,
         CancellationToken ct)
     {
+        if (Refuse(task_id) is { } no) return no;
         // Heartbeats go to the critical channel — the orphan watchdog must not miss them.
         await sink.PublishCriticalAsync(new HeartbeatEvent(task_id, DateTimeOffset.UtcNow), ct);
         return "ok";
@@ -134,6 +147,7 @@ public sealed class NexusTools(
         [Description("Short human-readable note")] string note,
         CancellationToken ct)
     {
+        if (Refuse(task_id) is { } no) return no;
         var clamped = Math.Clamp(percent, 0, 100);
         await sink.PublishProgressAsync(new ProgressEvent(task_id, clamped, note), ct);
         return "ok";
@@ -147,6 +161,7 @@ public sealed class NexusTools(
         [Description("Full method signature")] string signature,
         CancellationToken ct)
     {
+        if (Refuse() is { } no) return no;
         await sink.PublishCriticalAsync(
             new ContractPublishedEvent(module, method, signature), ct);
         return "ok";
@@ -178,6 +193,7 @@ public sealed class NexusTools(
         CancellationToken ct,
         [Description("Optional: path to a diff file; NEXUS diffs the worktree itself")] string? diff_path = null)
     {
+        if (Refuse(task_id) is { } no) return no;
         var context = bridge.GetContext(task_id);
         if (context is null)
             return JsonSerializer.Serialize(new { status = "error", reason = "unknown task_id" });
@@ -198,7 +214,7 @@ public sealed class NexusTools(
             // watchdog's verify exemption is never lifted.
             result = new AgentRunResult(task_id, false, null, "", $"verification error: {ex.Message}", FailureKind.NoReport);
         }
-        bridge.Complete(task_id, result);
+        if (!bridge.Complete(task_id, result, context)) return Closed(); // it moved on while this was checked
 
         return result.Success
             ? "ok"
@@ -213,6 +229,7 @@ public sealed class NexusTools(
         [Description("The report, in Markdown")] string report,
         CancellationToken ct)
     {
+        if (Refuse(task_id) is { } no) return no;
         var context = bridge.GetContext(task_id);
         if (context is null)
             return JsonSerializer.Serialize(new { status = "error", reason = "unknown task_id" });
@@ -227,7 +244,7 @@ public sealed class NexusTools(
         if (role.Reports && context.BaselineHash.Length > 0
             && await WorktreeScopeGuard.GetChangedFilesAsync(context.WorktreePath, context.BaselineHash, ct) is { Count: > 0 } changed)
             result = new AgentRunResult(task_id, false, null, "", $"changed files although it may only report: {string.Join(", ", changed)}", FailureKind.ScopeViolation);
-        bridge.Complete(task_id, result);
+        if (!bridge.Complete(task_id, result, context)) return Closed(); // it moved on while this was checked
         return result.Success ? "ok" : JsonSerializer.Serialize(new { status = "rejected", reason = result.Error });
     }
 
@@ -239,12 +256,13 @@ public sealed class NexusTools(
         CancellationToken ct,
         [Description("Optional: error log or exception message")] string error_log = "")
     {
+        if (Refuse(task_id) is { } no) return Task.FromResult(no);
         var context = bridge.GetContext(task_id);
         if (context is null)
             return Task.FromResult(JsonSerializer.Serialize(new { status = "error", reason = "unknown task_id" }));
 
-        bridge.Complete(task_id, new AgentRunResult(task_id, false, null, "", $"{reason}: {error_log}",
-            WorkerVerifier.IsQuota(reason, error_log) ? FailureKind.Quota : FailureKind.AgentReported));
-        return Task.FromResult("ok");
+        return Task.FromResult(bridge.Complete(task_id, new AgentRunResult(task_id, false, null, "", $"{reason}: {error_log}",
+            WorkerVerifier.IsQuota(reason, error_log) ? FailureKind.Quota : FailureKind.AgentReported), context)
+            ? "ok. " + WorkerReportBridge.Closed : Closed());
     }
 }

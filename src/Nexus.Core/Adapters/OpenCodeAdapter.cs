@@ -72,6 +72,8 @@ public sealed class OpenCodeAdapter : IAgentAdapter
         psi.ArgumentList.Add(WorkerPrompt.Build(task));
 
         var config = Config(role, _mcpPort, _provider);
+        if (_bridge.GetContext(task.TaskId) is { } context)
+            config["mcp"]!["nexus"]!["headers"] = new JsonObject { [WorkerReportBridge.AttemptHeader] = context.Attempt };
         _guard?.AddToOpenCode(psi, config, watch);
         psi.Environment["OPENCODE_CONFIG_CONTENT"] = config.ToJsonString();
         // OpenCode has web search only with this switch. The queries go to Exa, its search service.

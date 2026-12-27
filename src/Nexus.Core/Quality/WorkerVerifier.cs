@@ -52,6 +52,6 @@ public static class WorkerVerifier
         || QuotaPhrase.IsMatch(text);
 
     private static readonly Regex QuotaPhrase = new(
-        @"rate[ _-]?limit(ed)?\b|usage limit|quota (exceeded|exhausted)|too many requests|\b429 too many",
+        @"rate[ _-]?limit(ed)?\b|usage limit|hit your (\w+ )?limit|quota (exceeded|exhausted)|too many requests|\b429 too many",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }

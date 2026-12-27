@@ -82,6 +82,7 @@ public partial class MainWindowViewModel : ObservableObject
         host.MessageChanged += m => Ui(() => Put(m));
         host.TaskCreated += t => Ui(() => Put(t));
         host.TaskStatusChanged += (id, status) => Ui(() => ChangeTask(id, t => t with { Status = status }, $"status   {status}"));
+        host.TaskMoved += (id, agent, model) => Ui(() => ChangeTask(id, t => t with { AgentId = agent, Model = model }, $"now with {AppHost.AgentName(agent)}, {model ?? "default model"}"));
         host.TaskProgressUpdated += (id, percent, note) => Ui(() => ChangeTask(id, t => t with { ProgressPercent = percent }, $"{percent,3}%     {note}"));
         host.TaskReported += (id, report) => Ui(() => ChangeTask(id, t => t with { Report = report }, "report received"));
         host.AgentRegistered += a => Ui(() => { if (_tasks.TryGetValue(TaskOf(a.Id), out var t)) t.LastSignal = $"{a.LastSeen.LocalDateTime:HH:mm:ss}, {a.Live}"; });

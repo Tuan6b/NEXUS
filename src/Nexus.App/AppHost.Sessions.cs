@@ -293,21 +293,24 @@ public sealed partial class AppHost
         var worker = await SelectAdapterAsync(s.Agent, settings) ?? throw new InvalidOperationException(
             AgentRef.ProviderOf(s.Agent) is null ? $"{AgentName(s.Agent)} is not installed. Install it under Settings, Coding agents."
             : "API workers run through OpenCode. Install it under Settings, Coding agents.");
-        var coordinator = await SelectCoordinatorAsync(settings.CoordinatorAdapter, settings, s.WorkDir)
+        var coordinator = await SelectCoordinatorAsync(settings.CoordinatorAdapter, settings, s.WorkDir, note => _ = PostAsync(ChatMessage.New(s.Id, "note", "", note)))
             ?? throw new InvalidOperationException($"The coordinator '{settings.CoordinatorAdapter}' is not available. Choose another under Settings, Team and roles.");
 
+        var ranked = await RankedModelsAsync(settings);
+        async Task<Worker?> BackedAsync(string agent, string? model, string goodFor) => await WorkerAsync(agent, model, goodFor, settings) is { } w
+            ? w with { Next = await NextAsync(w.Adapter, w.Model, ranked, settings) } : null;
         var team = new List<Worker>();
         var missing = new List<string>();
         foreach (var m in settings.Team)
-            if (await WorkerAsync(m.Agent, m.Model, m.GoodFor, settings) is { } w) team.Add(w); else missing.Add(AgentName(m.Agent));
+            if (await BackedAsync(m.Agent, m.Model, m.GoodFor) is { } w) team.Add(w); else missing.Add(AgentName(m.Agent));
         var helpers = new Dictionary<string, Worker>(StringComparer.Ordinal);
         (string Agent, string? Model) own = (s.Agent, settings.WorkerModel);
-        var best = settings.Roles.Any(r => r is { Enabled: true, Agent: RoleChoice.Auto }) && await BestModelAsync(settings) is { } found ? found : own;
+        var auto = AutoModels(settings, own.Agent, own.Model, ranked);
         foreach (var role in Roles.All.Where(r => r.Id != Roles.Builder))
             if (settings.RoleOf(role.Id) is { Enabled: true } choice)
             {
-                var (agent, model) = choice.Agent switch { null => (own.Agent, choice.Model ?? own.Model), RoleChoice.Auto => best, var a => (a, choice.Model) };
-                if (await WorkerAsync(agent, model, "", settings) is { } w) helpers[role.Id] = w; else missing.Add($"{AgentName(agent)} as {role.Name.ToLowerInvariant()}");
+                var (agent, model) = choice.Agent switch { null => (own.Agent, choice.Model ?? own.Model), RoleChoice.Auto => auto.TryGetValue(role.Id, out var best) ? (best.Agent, best.Model) : own, var a => (a, choice.Model) };
+                if (await BackedAsync(agent, model, "") is { } w) helpers[role.Id] = w; else missing.Add($"{AgentName(agent)} as {role.Name.ToLowerInvariant()}");
             }
         if (missing.Count > 0)
             await PostAsync(ChatMessage.New(s.Id, "note", "", $"Left out, because it is not installed or connected: {string.Join(", ", missing.Distinct())}."));
@@ -319,13 +322,14 @@ public sealed partial class AppHost
         var nexusDir = Directory.CreateDirectory(Path.Combine(s.WorkDir, ".nexus")).FullName;
         await File.WriteAllTextAsync(Path.Combine(nexusDir, ".gitignore"), "*\n", turn.Token);
 
-        var run = ChatMessage.New(s.Id, "run", coordinator is ClaudeCliCoordinator c ? AgentName(c.Cli) : "Built-in stub",
+        var run = ChatMessage.New(s.Id, "run", coordinator is BackupCoordinator ? AgentName("claude") : coordinator is ClaudeCliCoordinator c ? AgentName(c.Cli) : "Built-in stub",
             Guid.NewGuid().ToString("N"));
         await PostAsync(run);
         // The app's token, not the turn's: the run outlives this method and must end with the app.
         using var stop = turn.Token.Register(() => _orchestrator.StopRun(run.Text));
         await _orchestrator.SubmitAsync(instruction, _cts.Token,
-            new RunTarget(coordinator, worker, new ShadowRepo(nexusDir), s.WorkDir, settings, team, helpers), run.Text);
+            new RunTarget(coordinator, worker, new ShadowRepo(nexusDir), s.WorkDir, settings, team, helpers,
+                await NextAsync(worker, settings.WorkerModel, ranked, settings)), run.Text);
         // SubmitAsync returns once agents are starting; from here StopRun ends it, not this turn.
     }
 
@@ -365,8 +369,8 @@ public sealed partial class AppHost
 
     // "Always" means this exact command, or any file for the edit tools.
     private static string RuleFor(string project, PermissionRequest r) =>
-        // What the guard asks about is always this exact thing: "any file" must not cover it.
-        r.Why.Length > 0 ? $"{project}|Guard, {r.Tool}|{r.Detail}"
+        // What the guard asks about is always this exact thing for this reason: "any file" must not cover it.
+        r.Why.Length > 0 ? $"{project}|Guard, {r.Tool}, {r.Why}|{r.Detail}"
         : $"{project}|{r.Tool}|{(r.Tool is "Edit" or "Write" or "NotebookEdit" ? "" : r.Detail)}";
 
     private bool IsAlwaysAllowed(PermissionRequest r) =>

@@ -187,8 +187,10 @@ public sealed class ClaudeCliCoordinator : ICoordinator
 
         if (process.ExitCode != 0)
             throw new InvalidOperationException(
-                $"{cli} CLI exited with code {process.ExitCode}: {stderr.Trim()}");
+                $"{cli} CLI exited with code {process.ExitCode}: {Why(stderr) ?? Why(stdout) ?? "it gave no reason"}"); // Claude Code gives it as its answer
 
         return stdout;
     }
+
+    private static string? Why(string text) => text.Trim() is { Length: > 0 } t ? t[Math.Max(0, t.Length - 500)..] : null;
 }

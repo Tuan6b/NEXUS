@@ -49,6 +49,7 @@ public sealed partial class AppHost : IAsyncDisposable
     public event Action<TaskItem>? TaskCreated;
     public event Action<string, TaskStatus>? TaskStatusChanged;
     public event Action<string, int, string>? TaskProgressUpdated;
+    public event Action<string, string, string?>? TaskMoved; // task, its new agent and model
     public event Action<string, string>? TaskReported;
     public event Action<AgentInfo>? AgentRegistered;
     public event Action<string>? ActivityLogged;
@@ -74,6 +75,7 @@ public sealed partial class AppHost : IAsyncDisposable
         _guard = new ToolGuard(Permissions, Path.Combine(_nexusDir, "guard"));
         _guard.Noticed += n => _ = _pipeline.PublishCriticalAsync(new GuardNoticeEvent(n)).AsTask();
         _guard.Alive += owner => _watchdog?.RecordHeartbeat(owner);
+        _bridge.Alive += task => _watchdog?.RecordHeartbeat(task);
         _pipeline.RegisterHandler(HandleEventAsync);
     }
 
@@ -97,7 +99,9 @@ public sealed partial class AppHost : IAsyncDisposable
         _consumerTask = _pipeline.RunConsumerLoopAsync(_cts.Token);
 
         var contexts = (await _contextRepo.LoadAllAsync()).ToDictionary(c => c.TaskId, StringComparer.Ordinal);
-        await _orchestrator.RestoreAsync(allTasks, contexts, _cts.Token, t => WorkerAsync(t.AgentId, t.Model, "", _settings),
+        IReadOnlyList<RankedModel>? ranked = null;
+        await _orchestrator.RestoreAsync(allTasks, contexts, _cts.Token, async t => await WorkerAsync(t.AgentId, t.Model, "", _settings) is { } w
+                ? w with { Next = await NextAsync(w.Adapter, w.Model, ranked ??= await RankedModelsAsync(_settings), _settings) } : null,
             root => _saved.FirstOrDefault(s => s.WorkDir == root) is { } s ? EnvironmentOf(s) : null);
 
         // FR-23: heartbeat watchdog — reports silent tasks to the orchestrator (UC-06).
@@ -156,8 +160,16 @@ public sealed partial class AppHost : IAsyncDisposable
     }
 
     // FR-42: a disabled agent is never picked, explicitly or by "auto".
-    private static async Task<bool> UsableAsync(string id, NexusSettings s) =>
-        !s.DisabledAgents.Contains(id) && await AgentCatalog.IsInstalledAsync(AgentCatalog.Get(id));
+    private static async Task<bool> UsableAsync(string id, NexusSettings s)
+    {
+        if (s.DisabledAgents.Contains(id)) return false;
+        // Starting a run asks this for every agent and everyone who may take over; each look starts a process.
+        if (s_seen.TryGetValue(id, out var at) && DateTime.UtcNow - at < TimeSpan.FromSeconds(30)) return true;
+        if (!await AgentCatalog.IsInstalledAsync(AgentCatalog.Get(id))) return false;
+        s_seen[id] = DateTime.UtcNow;
+        return true;
+    }
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> s_seen = new();
 
     // Worker. "auto": first usable of OpenCode → Claude Code → stub. A named adapter returns
     // null when unusable. Model comes per attempt from settings (AgentTask.Model).
@@ -188,12 +200,45 @@ public sealed partial class AppHost : IAsyncDisposable
 
     public Func<Task<bool>> ClaudeSignedIn { get; set; } = AgentCatalog.IsClaudeSignedInAsync;
 
-    // For a role set to Auto. null = NEXUS knows none of the models that can be used now.
-    public async Task<(string Agent, string Model)?> BestModelAsync(NexusSettings s) => BestModel.Pick(
+    // The models that can be used now, strongest first. Empty = NEXUS knows none of them.
+    public async Task<IReadOnlyList<RankedModel>> RankedModelsAsync(NexusSettings s) => BestModel.Ranked(
         await UsableAsync("claude", s) && await ClaudeSignedIn(),
         await UsableAsync("opencode", s) ? s.Providers : []);
 
-    // FR-36 coordinator. "auto": Claude Code (best decomposition, §4.1) → OpenCode → stub.
+    // Those that decide most about the result choose first.
+    private static readonly string[] ChoosesFirst = [Roles.Designer, Roles.Assurance, Roles.Tester, Roles.Lawyer, Roles.Researcher];
+
+    // What each role set to Auto gets. A role with a model of its own keeps it, and counts. Nothing known = no entry.
+    public static IReadOnlyDictionary<string, RankedModel> AutoModels(NexusSettings s, string agent, string? model, IReadOnlyList<RankedModel> ranked)
+    {
+        var on = ChoosesFirst.Select(s.RoleOf).Where(r => r.Enabled).ToLookup(r => r.Agent == RoleChoice.Auto);
+        var taken = on[false].Select(r => BestModel.NameOf(r.Agent ?? agent, r.Agent is null ? r.Model ?? model : r.Model));
+        return on[true].Zip(BestModel.Share(ranked, taken, on[true].Count(), s.RolesPerModel)).ToDictionary(x => x.First.Role, x => x.Second);
+    }
+
+    private async Task<IReadOnlyList<Worker>> NextAsync(IAgentAdapter adapter, string? model, IReadOnlyList<RankedModel> ranked, NexusSettings s)
+    {
+        var next = new List<Worker>();
+        if (adapter is StubAdapter) return next;
+        foreach (var r in BestModel.Next(ranked, adapter.Type, model))
+            if (await WorkerAsync(r.Agent, r.Model, "", s) is { } w) next.Add(w);
+        return next;
+    }
+
+    // FR-36 coordinator, with the ones that step in when it fails: Claude's next model, and with "auto" OpenCode.
+    private async Task<ICoordinator?> SelectCoordinatorAsync(string choice, NexusSettings s, string? projectRoot, Action<string> moved)
+    {
+        var first = await SelectCoordinatorAsync(choice, s, projectRoot);
+        if (first is not ClaudeCliCoordinator { Cli: "claude" }) return first;
+        var all = new List<(string, ICoordinator)> { ("Claude Code", first) };
+        if (BestModel.NameOf("claude", s.CoordinatorModel) != BestModel.NameOf("claude", "sonnet"))
+            all.Add(("Claude Code, sonnet", new ClaudeCliCoordinator("sonnet", workingDirectory: projectRoot, guard: _guard)));
+        // Its own default model: CoordinatorModel is a name for Claude Code here.
+        if (choice == "auto" && await UsableAsync("opencode", s)) all.Add(("OpenCode", new ClaudeCliCoordinator(null, cli: "opencode", workingDirectory: projectRoot, guard: _guard)));
+        return new BackupCoordinator(all, moved);
+    }
+
+    // "auto": Claude Code (best decomposition, §4.1) → OpenCode → stub.
     private async Task<ICoordinator?> SelectCoordinatorAsync(string choice, NexusSettings s, string? projectRoot)
     {
         ICoordinator Cli(string cli) => new ClaudeCliCoordinator(s.CoordinatorModel, cli: cli, workingDirectory: projectRoot, guard: _guard);
@@ -424,6 +469,19 @@ public sealed partial class AppHost : IAsyncDisposable
                     TaskStatusChanged?.Invoke(e.TaskId, TaskStatus.Pending);
                     TaskProgressUpdated?.Invoke(e.TaskId, 0, $"retry {e.RetryCount}");
                     Log($"Task '{e.TaskId}' → respawn #{e.RetryCount} ({e.Reason})");
+                }
+                break;
+
+            case TaskMovedEvent e:
+                if (await _taskRepo.GetByIdAsync(e.TaskId) is { } moved)
+                {
+                    await _taskRepo.UpsertAsync(moved with { AgentId = e.AgentId, Model = e.Model });
+                    TaskMoved?.Invoke(e.TaskId, e.AgentId, e.Model);
+                    static string Who(string agent, string? model) => model is null ? AgentName(agent) : $"{AgentName(agent)}, {model}";
+                    var name = moved.Role == Roles.Builder ? moved.Id : $"the {Roles.Get(moved.Role).Name.ToLowerInvariant()}'s work";
+                    var text = $"{Who(moved.AgentId, moved.Model)} {e.Why}. {Who(e.AgentId, e.Model)} takes over {name}.";
+                    Log(text);
+                    if (await _guardRepo.SessionOfAsync(e.TaskId) is { } home) _ = PostAsync(ChatMessage.New(home, "note", "", text));
                 }
                 break;
 

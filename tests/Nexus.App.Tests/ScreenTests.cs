@@ -227,7 +227,11 @@ public sealed class ScreenTests : IDisposable
             vm.AllowAlwaysCommand.Execute(s);
             Assert.True(await ask);
             Assert.True(await host.Permissions.AskAsync(s.Id, "Edit", @"C:\Users\me\.bashrc", default, "changes a file outside its folder"));
-            Assert.Contains(host.Settings.AllowRules, r => r.EndsWith(@"|Guard, Edit|C:\Users\me\.bashrc"));
+            Assert.Contains(host.Settings.AllowRules, r => r.EndsWith(@"|Guard, Edit, changes a file outside its folder|C:\Users\me\.bashrc"));
+            ask = host.Permissions.AskAsync(s.Id, "Edit", @"C:\Users\me\.bashrc", default, "changes passwords or keys"); // same file, now a link to something else
+            await Until(() => s.HasAsk, "the question for another reason");
+            vm.DenyCommand.Execute(s);
+            Assert.False(await ask);
             ask = host.Permissions.AskAsync(s.Id, "Edit", @"C:\Users\me\.ssh\config", default, "changes passwords or keys");
             await Until(() => s.HasAsk, "the guard's second question");
             vm.DenyCommand.Execute(s);
@@ -312,11 +316,12 @@ public sealed class ScreenTests : IDisposable
                 vm.Settings.AddTeamMemberCommand.Execute(null);
                 (vm.Settings.Team[^1].Model, vm.Settings.Team[^1].GoodFor) = (model, good);
             }
-            await Until(() => vm.Settings.AutoPick.StartsWith("Same as the session"), "what Auto picks");
+            await Until(() => vm.Settings.RoleRows.All(r => r.AutoPick.StartsWith("Same as the session")), "what Auto picks");
             vm.Settings.RoleRows.Single(r => r.Role.Id == Roles.Lawyer).IsOn = false;
             var tester = vm.Settings.RoleRows.Single(r => r.Role.Id == Roles.Tester);
             tester.Model = "haiku";
-            tester.Agent = vm.Settings.RoleAgents.Single(a => a.Value == RoleChoice.Auto);
+            foreach (var r in vm.Settings.RoleRows) r.Agent = vm.Settings.RoleAgents.Single(a => a.Value == RoleChoice.Auto);
+            vm.Settings.RolesPerModel = "1";
             Assert.Equal((true, false), (tester.ShowsAuto, tester.ShowsModel));
             await Until(() => host.Settings.Team.Length == 2 && !host.Settings.RoleOf(Roles.Lawyer).Enabled, "the team: " + vm.Settings.Status);
             Assert.Equal((RoleChoice.Auto, null), (host.Settings.RoleOf(Roles.Tester).Agent, host.Settings.RoleOf(Roles.Tester).Model));
@@ -327,7 +332,13 @@ public sealed class ScreenTests : IDisposable
             foreach (var section in SettingsViewModel.Sections)
             {
                 vm.OpenSettings(section.Name);
-                if (section.Name == "Team and roles" && await host.BestModelAsync(host.Settings) is var (_, best)) await Until(() => vm.Settings.AutoPick.StartsWith(best), "what Auto picks");
+                if (section.Name == "Team and roles" && (await host.RankedModelsAsync(host.Settings)).Count > 0)
+                {
+                    string PickOf(string role) => vm.Settings.RoleRows.Single(r => r.Role.Id == role).AutoPick.Split('\n')[0];
+                    await Until(() => PickOf(Roles.Designer).Length < 20, "what Auto picks");
+                    Assert.Equal(1, host.Settings.RolesPerModel);
+                    Assert.Equal(3, new[] { PickOf(Roles.Designer), PickOf(Roles.Assurance), PickOf(Roles.Tester) }.Distinct().Count());
+                }
                 if (section.Name == "Guard") await Until(() => vm.Settings.GuardLog.Count == 2, "the guard's log");
                 await Shot(w, "20-" + section.Name.Replace(' ', '-').ToLowerInvariant());
             }

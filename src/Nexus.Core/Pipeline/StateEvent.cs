@@ -33,6 +33,9 @@ public record GuardNoticeEvent(Guard.GuardNotice Notice) : StateEvent;
 // UC-06 step 4: task goes back to PENDING for a respawn; RetryCount persisted by the consumer.
 public record TaskRetryingEvent(string TaskId, int RetryCount, string Reason) : StateEvent;
 
+// FR-26: another agent or model takes the task over. Why: what the one before did ("did not respond").
+public record TaskMovedEvent(string TaskId, string AgentId, string? Model, string Why) : StateEvent;
+
 // FR-45: persisted so the task can be respawned after a NEXUS restart.
 public record TaskContextSavedEvent(TaskContextRecord Context) : StateEvent;
 

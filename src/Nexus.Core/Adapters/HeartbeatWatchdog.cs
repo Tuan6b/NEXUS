@@ -3,14 +3,14 @@ using DomainTaskStatus = Nexus.Core.Domain.TaskStatus;
 
 namespace Nexus.Core.Adapters;
 
-// FR-23: Scans running tasks every 60 s; a task silent for >90 s is reported to onOrphaned.
+// FR-23: Scans running tasks every 20 s; a task silent for >90 s is reported to onOrphaned.
 // The watchdog never writes status itself — the orchestrator owns every transition of a
 // task it is running (it must kill the attempt and respawn, UC-06), so a direct status write
 // here would race the orchestrator's own result.
-// Liveness = heartbeat OR report_progress OR the moment the task started running.
+// Liveness = heartbeat OR report_progress OR a tool call OR a piece of the model's answer OR the moment the task started running.
 public sealed class HeartbeatWatchdog
 {
-    private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(20);
     internal static readonly TimeSpan OrphanThreshold = TimeSpan.FromSeconds(90);
 
     private readonly Func<Task<IEnumerable<TaskItem>>> _loadRunningTasks;
