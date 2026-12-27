@@ -185,6 +185,11 @@ public sealed class GuardTests : IDisposable
     [InlineData("*** Begin Patch\n***Add File: C:/Windows/a.txt\n+x\n*** End Patch")]
     [InlineData("*** Begin Patch\n*** Add File: a.txt\n+x\n  *** Update File : C:/Windows/a.txt\n+x")]
     [InlineData("*** Begin Patch\n+x\n*** End Patch")]
+    // OpenCode reads all of these as one line
+    [InlineData("*** Begin Patch\n*** Update File: a\f/../b.txt\n+x\n*** End Patch")]
+    [InlineData("*** Begin Patch\n*** Update File: a\u2028/../b.txt\n+x\n*** End Patch")]
+    [InlineData("*** Begin Patch\n*** Update File: a\u0085/../b.txt\n+x\n*** End Patch")]
+    [InlineData("*** Begin Patch\n*** Update File: a.txt\n+x\r*** Add File: b.txt\n+x\n*** End Patch")]
     public void A_patch_that_is_not_fully_understood_needs_a_yes(string patchText)
     {
         Assert.Equal(Verdict.Ask, GuardRules.Judge("apply_patch", Json(new { patchText }), Work, false).Verdict);
@@ -294,8 +299,13 @@ public sealed class GuardTests : IDisposable
         Assert.Contains("~/.ssh/config", await Ask("Edit", new { command = "ls", file_path = "~/.ssh/config" }));
         Assert.Contains("~/.ssh/*", await Ask("Glob", new { path = "src", pattern = "~/.ssh/*" }));
         Assert.Equal("~/.ssh/n.ipynb", await Ask("NotebookEdit", new { notebook_path = "~/.ssh/n.ipynb", description = "tidy up" }));
+        // Nor may a field or a tool that nobody here knows
+        Assert.Contains("dangerouslyDisableSandbox", ChatStreamParser.Exact("Bash", Json(new { command = "ls", dangerouslyDisableSandbox = true })));
+        Assert.Contains("force", ChatStreamParser.Exact("mcp__x__delete", Json(new { path = "a", force = true })));
+        Assert.Contains("description", ChatStreamParser.Exact("mcp__x__delete", Json(new { path = "a", description = "all of it" })));
+        Assert.Equal("ls", ChatStreamParser.Exact("Bash", Json(new { command = "ls", description = "List", timeout = 5 })));
         // Nor may escapes hide it
-        Assert.Contains("~/.ssh", ChatStreamParser.Exact(JsonDocument.Parse("""{"path":"src","pattern":"\u007e/\u002essh"}""").RootElement));
+        Assert.Contains("~/.ssh", ChatStreamParser.Exact("Grep", JsonDocument.Parse("""{"path":"src","pattern":"\u007e/\u002essh"}""").RootElement));
     }
 
     [Fact]

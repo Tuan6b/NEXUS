@@ -96,7 +96,7 @@ public sealed class NexusTools(
         [Description("Tool call id")] string? tool_use_id = null)
     {
         var session = http.HttpContext?.Request.Headers["X-Nexus-Session"].ToString() ?? "";
-        var allowed = await permissions.AskAsync(session, tool_name, ChatStreamParser.Exact(input), ct);
+        var allowed = await permissions.AskAsync(session, tool_name, ChatStreamParser.Exact(tool_name, input), ct);
         return allowed
             ? JsonSerializer.Serialize(new { behavior = "allow", updatedInput = input })
             : JsonSerializer.Serialize(new { behavior = "deny", message = "The developer did not allow this." });

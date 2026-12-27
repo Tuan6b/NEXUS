@@ -104,15 +104,22 @@ public sealed class ChatStreamParser(bool claude)
     }
 
     private static readonly string[] Matters = ["command", "workdir", "file_path", "filePath", "path", "notebook_path", "pattern", "url", "query", "patchText"];
+    // Beside one of those, these change nothing about what a yes means.
+    private static readonly string[] Harmless = ["description", "timeout", "run_in_background", "old_string", "new_string", "oldString", "newString",
+        "replace_all", "replaceAll", "content", "offset", "limit", "prompt", "format", "output_mode", "cell_id", "cell_type", "edit_mode", "new_source"];
+    private static readonly string[] Known = ["bash", "powershell", "read", "write", "edit", "multiedit", "notebookedit", "glob", "grep", "list", "ls",
+        "webfetch", "websearch", "patch", "apply_patch"];
     private static readonly JsonSerializerOptions Readable = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     // What the user says yes to, and what "Always allow" remembers. The agent writes the input, so
     // when more than one field matters all of it is shown: "ls" must not hide the file next to it.
-    public static string Exact(JsonElement input)
+    // The same goes for a field or a tool that NEXUS doesn't know.
+    public static string Exact(string tool, JsonElement input)
     {
         if (input.ValueKind != JsonValueKind.Object) return input.ToString();
         var found = input.EnumerateObject().Where(p => Matters.Contains(p.Name)).Take(2).ToList();
-        return found is [var only] && only.Value.ValueKind == JsonValueKind.String && only.Value.GetString() is { Length: > 0 } v
+        return found is [var only] && Known.Contains(tool.ToLowerInvariant())
+            && input.EnumerateObject().All(p => p.Name == only.Name || Harmless.Contains(p.Name)) && only.Value.ValueKind == JsonValueKind.String && only.Value.GetString() is { Length: > 0 } v
             ? v : JsonSerializer.Serialize(input, Readable);
     }
 

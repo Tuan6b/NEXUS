@@ -3,6 +3,7 @@ using Nexus.Core.Adapters;
 using Nexus.Core.Domain;
 using Nexus.Core.Git;
 using Nexus.Core.Pipeline;
+using Nexus.Core.Providers;
 using Nexus.Core.Settings;
 using TaskStatus = Nexus.Core.Domain.TaskStatus;
 
@@ -179,7 +180,7 @@ public sealed class NexusOrchestrator
 
         IReadOnlyList<Worker> team = [DefaultWorker(target.Adapter, target.Settings) with { Next = target.Next }, .. target.Team ?? []];
         var subTasks = await coordinator.DecomposeAsync(
-            string.Join("\n\n", new[] { instruction, run.Notes, TeamList(team) }.Where(t => t.Length > 0)), ct);
+            string.Join("\n\n", new[] { instruction, run.Notes, TeamList(team, target.Settings.RolesPerModel) }.Where(t => t.Length > 0)), ct);
 
         var cycle = FindCycle(subTasks);
         if (cycle is not null)
@@ -204,12 +205,11 @@ public sealed class NexusOrchestrator
 
         // Without a choice from the coordinator the team takes turns.
         var turn = 0;
-        var states = subTasks.Select(s =>
-        {
-            var w = int.TryParse(s.Worker, out var n) && n >= 1 && n <= team.Count ? team[n - 1] : team[turn++ % team.Count];
-            return new TaskState(new TaskItem(s.ModuleName, w.Adapter.Type, TaskStatus.Pending, 0, s.OwnsFiles, s.DependsOn, 0,
-                run.RunId, Model: w.Model), s.Instruction + Parts(subTasks, s), run, w) { Context = run.Notes };
-        }).ToList();
+        var workers = SpareClaudeCode(subTasks.Select(s =>
+            int.TryParse(s.Worker, out var n) && n >= 1 && n <= team.Count ? team[n - 1] : team[turn++ % team.Count]).ToArray(), team, target.Settings.RolesPerModel);
+        var states = subTasks.Zip(workers, (s, w) =>
+            new TaskState(new TaskItem(s.ModuleName, w.Adapter.Type, TaskStatus.Pending, 0, s.OwnsFiles, s.DependsOn, 0,
+                run.RunId, Model: w.Model), s.Instruction + Parts(subTasks, s), run, w) { Context = run.Notes }).ToList();
         var builders = states.Select(s => s.Item.Id).ToArray();
         var checks = Roles.All.Where(r => r.Checks && helpers.ContainsKey(r.Id))
             .Select(r => HelperState(run, r, helpers[r.Id], instruction, builders)).ToList();
@@ -336,9 +336,21 @@ public sealed class NexusOrchestrator
         "their files may not be in your copy yet:\n" + Truncate(string.Join("\n", all.Select(s =>
             $"- {s.ModuleName}{(s == own ? " (yours)" : "")}, files {string.Join(", ", s.OwnsFiles)}: {s.Interface}")), 4000);
 
-    private static string TeamList(IReadOnlyList<Worker> team) => team.Count < 2 ? "" :
+    private static bool OnClaudeCode(Worker w) => BestModel.IsClaudeCode(w.Adapter.Type);
+
+    // Its models share one account: what goes over the limit is for the least busy of the other builders, if there are any.
+    private static Worker[] SpareClaudeCode(Worker[] chosen, IReadOnlyList<Worker> team, int limit)
+    {
+        var others = team.Where(w => !OnClaudeCode(w)).ToArray();
+        for (int i = 0, used = 0; others.Length > 0 && i < chosen.Length; i++)
+            if (OnClaudeCode(chosen[i]) && ++used > limit) chosen[i] = others.MinBy(o => chosen.Count(c => ReferenceEquals(c, o)))!;
+        return chosen;
+    }
+
+    private static string TeamList(IReadOnlyList<Worker> team, int limit) => team.Count < 2 ? "" :
         "These agents will do the work. In every subtask add \"worker\": the number of the one that fits it best. " +
         "One agent may take several subtasks; they run in parallel.\n" +
+        (team.Any(OnClaudeCode) && !team.All(OnClaudeCode) ? $"The agents of type claude share one account: give them at most {limit} subtasks in all.\n" : "") +
         string.Join("\n", team.Select((w, i) =>
             $"{i + 1}. {w.Adapter.Type}{(w.Model is { Length: > 0 } m ? $", model {m}" : "")}{(w.GoodFor.Trim() is { Length: > 0 } g ? $": {g}" : "")}"));
 
@@ -565,8 +577,16 @@ public sealed class NexusOrchestrator
                     FailureKind.Quota => "is out of quota", FailureKind.Orphaned => "did not respond",
                     FailureKind.NoReport => "stopped without a result", _ => null,
                 };
+                var leaving = s.Worker;
                 if (silent is not null && s.TakeNextWorker())
+                {
+                    try { await UndoOutsideLimitAsync(s, leaving, ct); }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        return await EscalateAsync(s, $"could not undo what the last agent changed outside its limit: {Truncate(ex.Message, 300)}", ct);
+                    }
                     await _sink.PublishCriticalAsync(new TaskMovedEvent(id, s.Worker.Adapter.Type, s.Worker.Model, silent), ct);
+                }
                 else if (result.Kind == FailureKind.Quota)
                     return await EscalateAsync(s, $"quota exhausted and no fallback model left: {reason}", ct);
                 else if (s.Retries >= maxRetries)
@@ -581,6 +601,18 @@ public sealed class NexusOrchestrator
         {
             s.Run.Slots.Release();
         }
+    }
+
+    // Nobody checked what an agent without a result left behind. The next one may have no limit of its
+    // own (FR-09), so what the last one was not allowed to touch must not come through with its work.
+    private async Task UndoOutsideLimitAsync(TaskState s, Worker worker, CancellationToken ct)
+    {
+        if (s.Baseline is null || s.Role.Id != Roles.Builder || worker.ScopeLimit is not { Length: > 0 } limit) return;
+        var worktree = WorktreePathOf(s);
+        var outside = (await WorktreeScopeGuard.GetChangedFilesAsync(worktree, s.Baseline, ct)).Where(f => !limit.Any(p => GlobMatch.Matches(p, f))).ToList();
+        if (outside.Count == 0) return;
+        await WorktreeScopeGuard.RestoreAsync(worktree, s.Baseline, outside, ct);
+        await _sink.PublishCriticalAsync(new ActivityEvent($"Task '{s.Item.Id}': undid changes outside the last agent's limit: {string.Join(", ", outside)}"), ct);
     }
 
     private async Task<bool> EscalateAsync(TaskState s, string reason, CancellationToken ct)

@@ -105,6 +105,72 @@ public sealed class AnyProjectTests : IDisposable
         Assert.Equal("made by room", File.ReadAllText(Path.Combine(Site, "js/room.js")));
     }
 
+    private sealed class Named(string type) : IAgentAdapter
+    {
+        public int Runs;
+        public string Type => type;
+        public AgentSource Source => AgentSource.Cli;
+        public Task<bool> DetectInstalledAsync() => Task.FromResult(true);
+        public Task<AgentRunResult> RunAsync(AgentTask t, CancellationToken ct) { Interlocked.Increment(ref Runs); return Task.FromResult(new AgentRunResult(t.TaskId, true, null, "", null)); }
+    }
+
+    [Theory]
+    [InlineData(true, 2, 1, 2)]  // five for Claude Code, whichever model: it keeps two
+    [InlineData(false, 5, 0, 0)] // nobody else to give them to
+    public async Task Claude_code_gets_no_more_subtasks_than_the_limit(bool others, int claude, int fewest, int most)
+    {
+        var asked = "";
+        var coordinator = new ClaudeCliCoordinator(processRunner: (p, _) =>
+        {
+            asked = p;
+            return Task.FromResult("<<<JSON>>>{\"subtasks\":[" + string.Join(",", Enumerable.Range(0, 5).Select(i =>
+                $"{{\"module\":\"m{i}\",\"instruction\":\"x\",\"owns_files\":[\"m{i}/**\"],\"depends_on\":[],\"worker\":{i % 2 + 1}}}")) + "]}<<<END>>>");
+        }, workingDirectory: Site);
+        var (sink, cc, b, c) = (new Sink(), new Named("claude"), new Named("api:b"), new Named("api:c"));
+        Worker[] team = others ? [new(cc, "haiku"), new(b), new(c)] : [new(cc, "haiku")];
+        await new NexusOrchestrator(coordinator, cc, sink).SubmitAsync("x", default, new(coordinator, cc, null, null, new NexusSettings(), team));
+        for (var i = 0; i < 200 && !sink.Seen.OfType<RunCompletedEvent>().Any(); i++) await Task.Delay(50);
+
+        Assert.Equal(claude, cc.Runs);
+        Assert.InRange(b.Runs, fewest, most);
+        Assert.InRange(c.Runs, fewest, most);
+        Assert.Equal(5, cc.Runs + b.Runs + c.Runs);
+        Assert.Equal(others, asked.Contains("at most 2 subtasks"));
+    }
+
+    private sealed class Quits : IAgentAdapter
+    {
+        public string Type => "limited";
+        public AgentSource Source => AgentSource.Cli;
+        public Task<bool> DetectInstalledAsync() => Task.FromResult(true);
+        public Task<AgentRunResult> RunAsync(AgentTask t, CancellationToken ct)
+        {
+            Put(t.WorktreePath, "js/part.js", "half");
+            Put(t.WorktreePath, "index.html", "not allowed");
+            Put(t.WorktreePath, "extra.txt", "not allowed");
+            return Task.FromResult(new AgentRunResult(t.TaskId, false, null, "", "quota", FailureKind.Quota));
+        }
+    }
+
+    [Fact]
+    public async Task What_an_agent_changed_outside_its_limit_does_not_pass_to_the_next()
+    {
+        Put(Site, "index.html", "old");
+        await SessionGit.SetUpAsync(Site);
+        var coordinator = new ClaudeCliCoordinator(processRunner: (_, _) => Task.FromResult(
+            """<<<JSON>>>{"subtasks":[{"module":"room","instruction":"walls","owns_files":["**"],"depends_on":[]}]}<<<END>>>"""), workingDirectory: Site);
+        var (sink, writer, quits) = (new Sink(), new Writer(null), new Quits());
+        var o = new NexusOrchestrator(coordinator, quits, sink);
+        await o.SubmitAsync("a museum", default, new(coordinator, quits, new ShadowRepo(Path.Combine(Site, ".nexus")), Site,
+            new NexusSettings { ScopeLimit = ["js/**"] }, Next: [new(writer)]));
+        for (var i = 0; i < 400 && !sink.Seen.OfType<RunCompletedEvent>().Any(); i++) await Task.Delay(50);
+
+        var tree = writer.Got["room"].WorktreePath;
+        Assert.Equal("old", File.ReadAllText(Path.Combine(tree, "index.html")));
+        Assert.False(File.Exists(Path.Combine(tree, "extra.txt")));
+        Assert.Equal("half", File.ReadAllText(Path.Combine(tree, "js/part.js")));
+    }
+
     [Fact]
     public async Task Work_is_checked_by_the_users_own_commands_and_their_leftovers_go()
     {

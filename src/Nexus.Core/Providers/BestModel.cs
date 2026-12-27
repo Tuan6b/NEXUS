@@ -14,6 +14,9 @@ public static class BestModel
     // What the message box offers for Claude Code; it turns each into the newest of its kind that it knows.
     public static readonly string[] Claude = ["opus", "sonnet", "haiku"];
 
+    // All its models draw on one account, so for the limit they count as one.
+    public static bool IsClaudeCode(string agent) => agent == "claude";
+
     private const RegexOptions Rx = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private static readonly Regex Faster = new("highspeed|fast|turbo|priority", Rx); // the same model at a higher price
     private static readonly Regex Special = new("healthcare|legal|guard|vision|image|audio|live|translate|research|search|robotics|computer-use|tts|ocr", Rx);
@@ -54,28 +57,31 @@ public static class BestModel
     }
 
     // The strongest model for the first ones, the next for those after, so that no model gets more
-    // than limit of them. When all are full it goes round again. taken: names already in use.
-    public static IReadOnlyList<RankedModel> Share(IReadOnlyList<RankedModel> ranked, IEnumerable<string> taken, int count, int limit)
+    // than limit of them, and Claude Code no more than that in all. When all are full the least used
+    // goes on. taken: what is already in use.
+    public static IReadOnlyList<RankedModel> Share(IReadOnlyList<RankedModel> ranked, IEnumerable<(string Agent, string? Model)> taken, int count, int limit)
     {
         if (ranked.Count == 0) return [];
-        var names = taken.ToList();
-        var uses = ranked.Select(r => names.Count(n => n == r.Name)).ToArray();
+        var inUse = taken.Select(t => (t.Agent, Name: NameOf(t.Agent, t.Model))).ToList();
+        int Same(RankedModel r) => inUse.Count(u => u.Name == r.Name);
+        int Load(RankedModel r) => IsClaudeCode(r.Agent) ? Math.Max(Same(r), inUse.Count(u => IsClaudeCode(u.Agent))) : Same(r);
         return Enumerable.Range(0, count).Select(_ =>
         {
-            var i = Array.FindIndex(uses, u => u < limit);
-            if (i < 0) i = Array.IndexOf(uses, uses.Min());
-            uses[i]++;
-            return ranked[i];
+            var pick = ranked.FirstOrDefault(r => Load(r) < limit) ?? ranked.OrderBy(Load).ThenBy(Same).First();
+            inUse.Add((pick.Agent, pick.Name));
+            return pick;
         }).ToList();
     }
 
     // Who takes over from a model that doesn't respond: the next weaker one, then one of each other
-    // provider, because a whole provider may be down. Stronger ones come last.
+    // provider, because a whole provider may be down. Stronger ones come last. After Claude Code the
+    // others go first: when its account is used up, that is so for all its models.
     public static IReadOnlyList<RankedModel> Next(IReadOnlyList<RankedModel> ranked, string agent, string? model, int count = 3)
     {
         var name = NameOf(agent, model);
         var rank = ranked.FirstOrDefault(r => r.Name == name)?.Rank ?? (model is null ? null : Rank(AgentRef.ProviderOf(agent) ?? "", model));
-        var rest = ranked.Where(r => r.Name != name).OrderBy(r => rank is not null && r.Rank > rank).ToList();
+        var rest = ranked.Where(r => r.Name != name)
+            .OrderBy(r => IsClaudeCode(agent) && IsClaudeCode(r.Agent)).ThenBy(r => rank is not null && r.Rank > rank).ToList();
         return rest.Take(1).Concat(rest.Where(r => r.Agent != agent).DistinctBy(r => r.Agent)).Concat(rest).Distinct().Take(count).ToList();
     }
 }

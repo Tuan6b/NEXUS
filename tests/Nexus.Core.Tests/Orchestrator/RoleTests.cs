@@ -97,7 +97,7 @@ public sealed class RoleTests : IDisposable
         var open = new Agent("opencode", (t, _) => Ok(t)) { Before = meet };
         var plan = new Plan(4, "2", "3", "1", "2");
         var sink = new Sink();
-        await new NexusOrchestrator(plan, claude, sink).SubmitAsync("x", default, new(plan, claude, null, null, new NexusSettings { WorkerModel = "sonnet", MaxRetries = 0 },
+        await new NexusOrchestrator(plan, claude, sink).SubmitAsync("x", default, new(plan, claude, null, null, new NexusSettings { WorkerModel = "sonnet", MaxRetries = 0, RolesPerModel = 3 },
             [new(claude, "opus", "hard parts"), new(open, "glm", "small changes")]));
         await Until(() => sink.Rounds == 1, "the run");
 

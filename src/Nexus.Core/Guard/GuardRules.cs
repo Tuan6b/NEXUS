@@ -103,11 +103,12 @@ public static class GuardRules
         if (Str(input, "url") is { Length: > 0 } url) j = Worst(j, Address(url, alone, ownAddress, lookup));
 
         // OpenCode's patch tool names its files inside the patch.
-        var patch = Str(input, "patchText").ReplaceLineEndings("\n");
+        var patch = Str(input, "patchText").Replace("\r\n", "\n"); // the line ends OpenCode goes by, no others
         var files = Regex.Matches(patch, @"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$", RegexOptions.Multiline);
         foreach (Match m in files) j = Worst(j, FileUse(m.Groups[1].Value.Trim(), true, workDir, alone));
         // OpenCode may read a header this doesn't: then nobody has judged that file.
-        if (patch.Length > 0 && (files.Count == 0 || files.Count != Regex.Count(patch, @"^\s*\*\*\*.*\b(file\b(?!\s*$)|move\b)", RegexOptions.Multiline | RegexOptions.IgnoreCase)))
+        if (patch.Length > 0 && (files.Count == 0 || patch.Contains('\r')
+                || Regex.IsMatch(patch, @"^\s*\*\*\*.*[\p{Cc}\p{Cf}\p{Zl}\p{Zp}-[\n]]", RegexOptions.Multiline) || files.Count != Regex.Count(patch, @"^\s*\*\*\*.*\b(file\b(?!\s*$)|move\b)", RegexOptions.Multiline | RegexOptions.IgnoreCase)))
             j = Worst(j, new(Verdict.Ask, "changes a file it does not name clearly"));
 
         var writes = tool is "edit" or "write" or "multiedit" or "notebookedit" or "patch" or "apply_patch";
@@ -248,7 +249,7 @@ public static class GuardRules
 
     private static bool IsHere(IPAddress ip) => IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any);
 
-    private static bool IsPrivate(IPAddress ip)
+    internal static bool IsPrivate(IPAddress ip)
     {
         var b = ip.GetAddressBytes();
         return IsHere(ip) || (b.Length == 4

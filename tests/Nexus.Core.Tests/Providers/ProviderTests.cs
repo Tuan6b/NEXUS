@@ -19,12 +19,19 @@ public class ProviderTests
     [Fact]
     public void Roles_share_the_models_and_nobody_gets_more_than_the_limit()
     {
-        static string[] Share(int count, int limit, params string[] taken) =>
+        static string[] Share(int count, int limit, params (string, string?)[] taken) =>
             BestModel.Share(BestModel.Ranked(true, []), taken, count, limit).Select(m => m.Model).ToArray();
-        Assert.Equal(["opus", "opus", "sonnet", "sonnet", "haiku"], Share(5, 2));
+        Assert.Equal(["opus", "opus", "sonnet", "haiku", "sonnet"], Share(5, 2)); // nothing but Claude Code: over the limit, but spread
         Assert.Equal(["opus", "sonnet", "haiku", "opus", "sonnet"], Share(5, 1)); // more roles than models
-        Assert.Equal(["sonnet", "haiku"], Share(2, 1, BestModel.NameOf("claude", null))); // chosen by hand, or by Claude Code itself
+        Assert.Equal(["sonnet", "haiku"], Share(2, 1, ("claude", null))); // chosen by hand, or by Claude Code itself
         Assert.Empty(BestModel.Share([], [], 3, 2));
+
+        // All of Claude Code is one account: over the limit the others go first, whichever Claude models are in use
+        var mixed = BestModel.Ranked(true, [P("moonshotai", "kimi-k3.1-pro"), P("deepseek", "deepseek-flash")]);
+        string[] Agents(int count, int limit, params (string, string?)[] taken) => BestModel.Share(mixed, taken, count, limit).Select(m => m.Agent).ToArray();
+        Assert.Equal(2, Agents(5, 2).Count(a => a == "claude"));
+        Assert.Equal(1, Agents(3, 1).Count(a => a == "claude"));
+        Assert.DoesNotContain("claude", Agents(3, 2, ("claude", "haiku"), ("claude", "sonnet")));
 
         // One model from two places, and its faster edition, is still one model
         var ranked = BestModel.Ranked(true, [P("mine", "Anthropic/Claude-Opus-5.6:free"), P("moonshotai", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro")]);
@@ -32,12 +39,22 @@ public class ProviderTests
         Assert.Contains(ranked, m => m.Model == "kimi-k3.1-pro");
     }
 
+    [Theory]
+    [InlineData("ollama", null, true)]
+    [InlineData("mine", "http://192.168.1.20:8000/v1", true)]
+    [InlineData("mine", "http://[::1]:8000/v1", true)]
+    [InlineData("mine", "https://api.example.com/v1", false)]
+    [InlineData("deepseek", null, false)]
+    public void A_model_on_the_users_own_computer_is_known_as_such(string id, string? url, bool local) =>
+        Assert.Equal(local, (P(id) with { BaseUrl = url }).IsLocal);
+
     [Fact]
     public void A_silent_model_is_followed_by_the_next_one_and_then_by_another_provider()
     {
         var ranked = BestModel.Ranked(true, [P("moonshotai", "kimi-k3.1-pro"), P("deepseek", "deepseek-flash")]);
         var next = BestModel.Next(ranked, "claude", "haiku");
         Assert.Equal(3, next.Count);
+        Assert.NotEqual("claude", next[0].Agent); // the account may be used up, not just the model
         Assert.Contains(next, m => m.Agent == "api:deepseek");
         Assert.Contains(next, m => m.Agent == "api:moonshotai");
         Assert.DoesNotContain(BestModel.Next(ranked, "claude", null), m => m.Model == "opus"); // what Claude Code uses without a choice

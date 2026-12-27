@@ -79,7 +79,7 @@ public sealed class ToolGuard(PermissionBroker permissions, string folder)
         catch (Exception ex) { j = new(Verdict.Block, $"could not be checked ({ex.GetType().Name})"); }
         if (j.Verdict == Verdict.Allow) return "{}";
 
-        var detail = ChatStreamParser.Exact(input);
+        var detail = ChatStreamParser.Exact(tool, input);
         var yes = j.Verdict == Verdict.Ask && await permissions.AskAsync(w.Owner, tool, detail, ct, j.Reason);
         Noticed?.Invoke(new(DateTimeOffset.UtcNow, w.Owner, w.Agent, tool, GuardRules.Redact(detail), j.Reason,
             yes ? "allowed" : j.Verdict == Verdict.Ask ? "refused" : "blocked"));

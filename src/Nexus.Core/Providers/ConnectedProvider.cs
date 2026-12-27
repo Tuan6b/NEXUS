@@ -15,6 +15,10 @@ public sealed record ConnectedProvider
     public string[] Models { get; init; } = [];        // enabled models, first = default
     public bool Custom { get; init; }
 
+    // Runs on this computer or in this network, so the code stays there.
+    public bool IsLocal => Uri.TryCreate(BaseUrl ?? ProviderCatalog.Find(Id)?.Api, UriKind.Absolute, out var u)
+        && (u.IsLoopback || System.Net.IPAddress.TryParse(u.Host.Trim('[', ']'), out var ip) && Guard.GuardRules.IsPrivate(ip));
+
     public const string OpenAiCompatible = "@ai-sdk/openai-compatible";
     public const string CustomKey = "NEXUS_PROVIDER_KEY";
 

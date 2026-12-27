@@ -212,14 +212,22 @@ public sealed partial class AppHost : IAsyncDisposable
     public static IReadOnlyDictionary<string, RankedModel> AutoModels(NexusSettings s, string agent, string? model, IReadOnlyList<RankedModel> ranked)
     {
         var on = ChoosesFirst.Select(s.RoleOf).Where(r => r.Enabled).ToLookup(r => r.Agent == RoleChoice.Auto);
-        var taken = on[false].Select(r => BestModel.NameOf(r.Agent ?? agent, r.Agent is null ? r.Model ?? model : r.Model));
+        var taken = on[false].Select(r => (r.Agent ?? agent, r.Agent is null ? r.Model ?? model : r.Model));
         return on[true].Zip(BestModel.Share(ranked, taken, on[true].Count(), s.RolesPerModel)).ToDictionary(x => x.First.Role, x => x.Second);
+    }
+
+    // Whoever chose a model on their own computer may not want the code to leave it: then only such a model takes over.
+    public static IReadOnlyList<RankedModel> StayLocal(IReadOnlyList<RankedModel> ranked, string agent, NexusSettings s)
+    {
+        bool Local(string a) => s.Providers.Any(p => AgentRef.ApiPrefix + p.Id == a && p.IsLocal);
+        return Local(agent) ? ranked.Where(r => Local(r.Agent)).ToList() : ranked;
     }
 
     private async Task<IReadOnlyList<Worker>> NextAsync(IAgentAdapter adapter, string? model, IReadOnlyList<RankedModel> ranked, NexusSettings s)
     {
         var next = new List<Worker>();
         if (adapter is StubAdapter) return next;
+        ranked = StayLocal(ranked, adapter.Type, s);
         foreach (var r in BestModel.Next(ranked, adapter.Type, model))
             if (await WorkerAsync(r.Agent, r.Model, "", s) is { } w) next.Add(w);
         return next;

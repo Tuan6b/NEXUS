@@ -23,7 +23,7 @@ public sealed record NexusSettings
     // once with different models. The coordinator gives each subtask to one of them.
     public TeamMember[] Team { get; init; } = [];
     public RoleChoice[] Roles { get; init; } = [];      // only what differs from the default
-    public int RolesPerModel { get; init; } = 2;        // how many roles may use one model before Auto takes the next
+    public int RolesPerModel { get; init; } = 2;        // how many roles may use one model before Auto takes the next; Claude Code counts as one, for subtasks too
     public bool Guard { get; init; } = true;
 
     public RoleChoice RoleOf(string id) => Roles.FirstOrDefault(r => r.Role == id) ?? new RoleChoice { Role = id };

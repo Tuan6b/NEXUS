@@ -76,6 +76,15 @@ public sealed class HandoverTests
     }
 
     [Fact]
+    public void Work_on_a_local_model_stays_on_this_computer()
+    {
+        var s = new Nexus.Core.Settings.NexusSettings { Providers = [new() { Id = "ollama" }, new() { Id = "lmstudio" }, new() { Id = "deepseek" }] };
+        Nexus.Core.Providers.RankedModel[] all = [new("claude", "opus", "a", 3), new("api:deepseek", "x", "b", 2), new("api:lmstudio", "y", "c", 1)];
+        Assert.Equal(["api:lmstudio"], AppHost.StayLocal(all, "api:ollama", s).Select(r => r.Agent));
+        Assert.Equal(3, AppHost.StayLocal(all, "api:deepseek", s).Count);
+    }
+
+    [Fact]
     public async Task A_closed_agent_can_not_use_any_tool()
     {
         var sink = new Sink();
