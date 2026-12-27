@@ -225,6 +225,22 @@ public sealed class AnyProjectTests : IDisposable
         Assert.True((await Check(new() { Test = OperatingSystem.IsWindows() ? "echo *> .gitignore\necho x> hidden.txt" : "echo '*' > .gitignore\necho x > hidden.txt" })).Success);
         Assert.False(File.Exists(Path.Combine(tree, ".gitignore")) || File.Exists(Path.Combine(tree, "hidden.txt")));
         Assert.True(File.Exists(Path.Combine(tree, "app.js")));
+        // A link they make is removed, not what it leads to
+        if (OperatingSystem.IsWindows())
+        {
+            var other = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(Site)!, "other")).FullName;
+            Put(other, "sub/.gitignore", "*");
+            Put(other, "sub/mine.txt", "x");
+            Assert.True((await Check(new() { Test = $"mklink /J linked \"{other}\"" })).Success);
+            Assert.False(Directory.Exists(Path.Combine(tree, "linked")));
+            Assert.True(File.Exists(Path.Combine(other, "sub", "mine.txt")) && File.Exists(Path.Combine(other, "sub", ".gitignore")));
+            // What is still in use can't go, and that is said
+            var open = File.Create(Path.Combine(tree, "busy.txt"));
+            var stuck = await WorktreeScopeGuard.CleanUpAsync(tree, ctx.BaselineHash, ["app.js", "package.json"], default);
+            open.Dispose();
+            Assert.Equal(["busy.txt"], stuck);
+            File.Delete(Path.Combine(tree, "busy.txt"));
+        }
         // What a rule that everybody can see hides is nobody's trick
         Put(tree, "node_modules/x/.gitignore", "*");
         Assert.True((await Check(null)).Success);
@@ -235,6 +251,14 @@ public sealed class AnyProjectTests : IDisposable
         Assert.Contains("lib/.gitignore", hidden.Error);
         Assert.DoesNotContain("node_modules", hidden.Error);
         Directory.Delete(Path.Combine(tree, "lib"), true);
+        // Also when a rule that everybody can see hides the file that hides the rest, and with any name
+        Put(tree, ".gitignore", ".gitignore\n");
+        Put(tree, "thư mục/evil.js", "x");
+        Put(tree, "thư mục/.gitignore", "*");
+        hidden = await WorkerVerifier.VerifyAsync(ctx with { OwnsFiles = ["app.js", "package.json", ".gitignore"] }, null, noMaven, default);
+        Assert.Contains("thư mục/.gitignore", hidden.Error);
+        Directory.Delete(Path.Combine(tree, "thư mục"), true);
+        File.Delete(Path.Combine(tree, ".gitignore"));
 
         // "**" is everything the agent made, not the worktree's own .git or what was installed
         Put(tree, "node_modules/x/y.js", "x");

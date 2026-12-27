@@ -32,7 +32,8 @@ public static class WorkerVerifier
         var maven = QualityGate.IsMaven(context.WorktreePath);
         var result = maven ? await gate.RunAsync(context.WorktreePath, ct) : await QualityGate.RunCommandsAsync(context.WorktreePath, context.Environment, ct);
         // What the commands left behind is not the agent's work and must not count as such next time.
-        if (!maven && result.Ran) await WorktreeScopeGuard.CleanUpAsync(context.WorktreePath, context.BaselineHash, changed, ct);
+        if (!maven && result.Ran && await WorktreeScopeGuard.CleanUpAsync(context.WorktreePath, context.BaselineHash, changed, ct) is { Count: > 0 } left)
+            result = new(false, $"The project's commands left files that could not be removed: {string.Join(", ", left.Take(10))}\n{result.Log}");
         if (!result.Ran && changed.Count == 0 && context.Role == Domain.Roles.Builder)
             result = new(false, "report_done was called, but no file was created or changed.");
         return new AgentRunResult(id, result.Passed, diffPath, result.Log, result.Passed ? null : result.Log,

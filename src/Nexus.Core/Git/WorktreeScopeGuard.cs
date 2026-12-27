@@ -50,22 +50,16 @@ public static class WorktreeScopeGuard
     {
         var changed = new HashSet<string>(StringComparer.Ordinal);
 
-        var committed = await GitAsync(worktreePath, ["diff", "--no-renames", "--name-only", baselineHash, "HEAD"], ct);
-        foreach (var line in committed.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            changed.Add(line.Trim());
+        // -z: names come as they are, not quoted, whatever characters they have.
+        foreach (var file in (await GitAsync(worktreePath, ["diff", "--no-renames", "--name-only", "-z", baselineHash, "HEAD"], ct)).Split('\0', StringSplitOptions.RemoveEmptyEntries))
+            changed.Add(file);
 
         // --untracked-files=all: without it, git collapses a wholly-new directory into one
         // line (e.g. "?? src/main/") instead of listing each file inside it.
-        var uncommitted = await GitAsync(worktreePath, ["status", "--porcelain", "--no-renames", "--untracked-files=all"], ct);
-        foreach (var line in uncommitted.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-        {
-            // "XY path". A rename is a deleted and a new file here: under its new name alone nobody
-            // would see that the old one is gone.
-            var path = line.Length > 3 ? line[3..] : line;
-            changed.Add(path.Trim().Trim('"'));
-        }
+        // A rename is a deleted and a new file here: under its new name alone nobody would see that the old one is gone.
+        foreach (var entry in (await GitAsync(worktreePath, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"], ct)).Split('\0', StringSplitOptions.RemoveEmptyEntries))
+            changed.Add(entry[3..]); // "XY path"
 
-        changed.Remove("");
         return changed.ToList();
     }
 
@@ -74,53 +68,69 @@ public static class WorktreeScopeGuard
     public static async Task<IReadOnlyList<string>> GetAgentFilesAsync(string worktreePath, string baselineHash, CancellationToken ct) =>
         (await GetChangedFilesAsync(worktreePath, baselineHash, ct)).Union(await SelfHiddenAsync(worktreePath, ct)).ToList();
 
-    // After NEXUS ran commands: removes everything that is new since agentFiles were listed. Test tools
-    // hide their folders the same way (.pytest_cache, venv), so those must not stay and look like the agent's.
-    public static async Task CleanUpAsync(string worktreePath, string baselineHash, IReadOnlyList<string> agentFiles, CancellationToken ct)
+    // After NEXUS ran commands: removes everything that is new since agentFiles were listed, and returns
+    // what could not be removed. Test tools hide their folders the same way (.pytest_cache, venv), so
+    // those must not stay and look like the agent's.
+    public static async Task<IReadOnlyList<string>> CleanUpAsync(string worktreePath, string baselineHash, IReadOnlyList<string> agentFiles, CancellationToken ct)
     {
-        for (var round = 0; round < 5; round++) // a removed .gitignore can bring more to light
+        for (var round = 0; ; round++) // a removed .gitignore can bring more to light
         {
-            foreach (var file in (await SelfHiddenAsync(worktreePath, ct)).Except(agentFiles))
+            var left = (await GetAgentFilesAsync(worktreePath, baselineHash, ct)).Except(agentFiles).ToList();
+            if (left.Count == 0 || round == 5) return left;
+            foreach (var file in await SelfHiddenAsync(worktreePath, ct))
             {
-                var folder = file.Contains('/') ? file[..(file.LastIndexOf('/') + 1)] : "";
-                var whole = folder.Length > 0 && !agentFiles.Any(f => f.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
-                    && (await GitAsync(worktreePath, ["ls-files", "--", $":(literal){folder}"], ct)).Trim().Length == 0;
-                try
+                var folder = file[..(file.LastIndexOf('/') + 1)];
+                // All of it at once, unless something in it is the agent's or the project's
+                if (folder.Length > 0 && !agentFiles.Any(f => f.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+                    && (await GitAsync(worktreePath, ["ls-files", "--", $":(literal){folder}"], ct)).Length == 0)
                 {
-                    if (whole) Directory.Delete(Path.Combine(worktreePath, folder), true);
-                    else File.Delete(Path.Combine(worktreePath, file));
+                    Remove(worktreePath, folder.TrimEnd('/'));
+                    left.RemoveAll(f => f.StartsWith(folder, StringComparison.OrdinalIgnoreCase));
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // still in use: the next check reports it
             }
-            var left = (await GetChangedFilesAsync(worktreePath, baselineHash, ct)).Except(agentFiles).ToList();
-            if (left.Count == 0) return;
             await RestoreAsync(worktreePath, baselineHash, left, ct);
         }
     }
 
-    // .gitignore files that are hidden by a hidden one, mostly themselves. Those in node_modules and the
-    // like are hidden by a rule everybody can see.
-    private static async Task<IReadOnlyList<string>> SelfHiddenAsync(string worktreePath, CancellationToken ct)
-    {
-        var hidden = (await GitAsync(worktreePath, ["-c", "core.quotePath=false", "ls-files", "--others", "--ignored", "--exclude-standard", "--", ":(glob,icase)**/.gitignore"], ct))
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var found = new List<string>();
-        foreach (var some in hidden.Chunk(100)) // Windows limits the arguments
-            foreach (var line in (await GitAsync(worktreePath, ["-c", "core.quotePath=false", "check-ignore", "-v", "--", .. some], ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries))
-                // "<file with the rule>:<line>:<rule>\t<path>"
-                if (line.LastIndexOf('\t') is > 0 and var tab && System.Text.RegularExpressions.Regex.Match(line[..tab], @"^(.+?):\d+:") is { Success: true } rule && hidden.Contains(rule.Groups[1].Value))
-                    found.Add(line[(tab + 1)..].Trim());
-        return found;
-    }
+    // .gitignore files that git ignores, although no rule hides the folder they are in: those hide something
+    // themselves. In an ignored folder, such as node_modules, they do nothing, and git names only the folder.
+    private static async Task<IReadOnlyList<string>> SelfHiddenAsync(string worktreePath, CancellationToken ct) =>
+        (await GitAsync(worktreePath, ["status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching"], ct)).Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Where(e => e.StartsWith("!! ", StringComparison.Ordinal) && Path.GetFileName(e[3..]).Equals(".gitignore", StringComparison.OrdinalIgnoreCase))
+            .Select(e => e[3..]).ToList();
 
     // Puts files back to how they were at the baseline; the ones that did not exist then are deleted.
     public static async Task RestoreAsync(string worktreePath, string baselineHash, IReadOnlyList<string> files, CancellationToken ct)
     {
         foreach (var f in files)
         {
-            try { await GitAsync(worktreePath, ["checkout", baselineHash, "--", f], ct); }
-            catch (InvalidOperationException) { File.Delete(Path.Combine(worktreePath, f)); }
+            try { await GitAsync(worktreePath, ["checkout", baselineHash, "--", $":(literal){f}"], ct); }
+            catch (InvalidOperationException) { Remove(worktreePath, f); }
         }
+    }
+
+    // A file or folder of the worktree. A link on the way is removed itself, and what it leads to stays.
+    // What can't be removed stays too: the callers look again.
+    private static void Remove(string worktreePath, string name)
+    {
+        var path = worktreePath;
+        foreach (var part in name.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            path = Path.Combine(path, part);
+            if (new FileInfo(path).LinkTarget is not null) break;
+        }
+        try
+        {
+            if (!Directory.Exists(path)) File.Delete(path);
+            else if (new FileInfo(path).LinkTarget is not null) Directory.Delete(path);
+            else
+            {
+                foreach (var file in Directory.EnumerateFiles(path, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+                    File.SetAttributes(file, FileAttributes.Normal); // read-only ones can't be deleted on Windows
+                Directory.Delete(path, true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     // Unified diff of everything the agent produced since the baseline, untracked files
