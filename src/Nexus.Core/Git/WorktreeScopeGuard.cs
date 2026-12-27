@@ -50,19 +50,18 @@ public static class WorktreeScopeGuard
     {
         var changed = new HashSet<string>(StringComparer.Ordinal);
 
-        var committed = await GitAsync(worktreePath, ["diff", "--name-only", baselineHash, "HEAD"], ct);
+        var committed = await GitAsync(worktreePath, ["diff", "--no-renames", "--name-only", baselineHash, "HEAD"], ct);
         foreach (var line in committed.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             changed.Add(line.Trim());
 
         // --untracked-files=all: without it, git collapses a wholly-new directory into one
         // line (e.g. "?? src/main/") instead of listing each file inside it.
-        var uncommitted = await GitAsync(worktreePath, ["status", "--porcelain", "--untracked-files=all"], ct);
+        var uncommitted = await GitAsync(worktreePath, ["status", "--porcelain", "--no-renames", "--untracked-files=all"], ct);
         foreach (var line in uncommitted.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
-            // "status --porcelain" lines are "XY path" or "XY orig -> new" for renames.
+            // "XY path". A rename is a deleted and a new file here: under its new name alone nobody
+            // would see that the old one is gone.
             var path = line.Length > 3 ? line[3..] : line;
-            var arrow = path.IndexOf(" -> ", StringComparison.Ordinal);
-            if (arrow >= 0) path = path[(arrow + 4)..];
             changed.Add(path.Trim().Trim('"'));
         }
 

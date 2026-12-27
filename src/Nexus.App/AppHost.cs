@@ -219,7 +219,7 @@ public sealed partial class AppHost : IAsyncDisposable
     // Whoever chose a model on their own computer may not want the code to leave it: then only such a model takes over.
     public static IReadOnlyList<RankedModel> StayLocal(IReadOnlyList<RankedModel> ranked, string agent, NexusSettings s)
     {
-        bool Local(string a) => s.Providers.Any(p => AgentRef.ApiPrefix + p.Id == a && p.IsLocal);
+        bool Local(string a) => s.Providers.Any(p => AgentRef.ApiPrefix + p.Id == a && p.IsLocal());
         return Local(agent) ? ranked.Where(r => Local(r.Agent)).ToList() : ranked;
     }
 
@@ -227,7 +227,7 @@ public sealed partial class AppHost : IAsyncDisposable
     {
         var next = new List<Worker>();
         if (adapter is StubAdapter) return next;
-        ranked = StayLocal(ranked, adapter.Type, s);
+        ranked = await Task.Run(() => StayLocal(ranked, adapter.Type, s)); // may ask the name server
         foreach (var r in BestModel.Next(ranked, adapter.Type, model))
             if (await WorkerAsync(r.Agent, r.Model, "", s) is { } w) next.Add(w);
         return next;

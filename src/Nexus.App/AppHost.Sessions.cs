@@ -3,6 +3,7 @@ using System.Text;
 using Nexus.Core.Adapters;
 using Nexus.Core.Chat;
 using Nexus.Core.Domain;
+using Nexus.Core.Guard;
 using Nexus.Core.Git;
 using Nexus.Core.Orchestrator;
 using Nexus.Core.Pipeline;
@@ -364,14 +365,18 @@ public sealed partial class AppHost
 
     // ── Permissions ────────────────────────────────────────────────────────────
 
-    private readonly ConcurrentDictionary<string, string> _projectOf = new(StringComparer.Ordinal);
-    public void Track(Session s) => _projectOf[s.Id] = s.ProjectPath;
+    private readonly ConcurrentDictionary<string, (string Project, string WorkDir)> _projectOf = new(StringComparer.Ordinal);
+    public void Track(Session s) => _projectOf[s.Id] = (s.ProjectPath, s.WorkDir);
 
-    // "Always" means this exact command, or any file for the edit tools.
-    private static string RuleFor(string project, PermissionRequest r) =>
+    // "Always" means this exact command, or for the edit tools any file of the project. A file
+    // that the guard would ask about stays this exact file, also while the guard is off.
+    private static string RuleFor((string Project, string WorkDir) at, PermissionRequest r) =>
         // What the guard asks about is always this exact thing for this reason: "any file" must not cover it.
-        r.Why.Length > 0 ? $"{project}|Guard, {r.Tool}, {r.Why}|{r.Detail}"
-        : $"{project}|{r.Tool}|{(r.Tool is "Edit" or "Write" or "NotebookEdit" ? "" : r.Detail)}";
+        r.Why.Length > 0 ? $"{at.Project}|Guard, {r.Tool}, {r.Why}|{r.Detail}"
+        : $"{at.Project}|{r.Tool}|{(r.Tool is "Edit" or "Write" or "NotebookEdit" && IsProjectFile(r, at.WorkDir) ? "" : r.Detail)}";
+
+    private static bool IsProjectFile(PermissionRequest r, string workDir) => workDir.Length > 0 && GuardRules.Judge(r.Tool,
+        System.Text.Json.JsonSerializer.SerializeToElement(new { file_path = r.Detail }), workDir, alone: false).Verdict == Verdict.Allow;
 
     private bool IsAlwaysAllowed(PermissionRequest r) =>
         _projectOf.TryGetValue(r.SessionId, out var project) && _settings.AllowRules.Contains(RuleFor(project, r));

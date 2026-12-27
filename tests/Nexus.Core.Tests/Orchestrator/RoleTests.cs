@@ -207,6 +207,20 @@ public sealed class RoleTests : IDisposable
     }
 
     [Fact]
+    public async Task After_a_restart_a_fix_goes_to_the_agent_that_did_the_work()
+    {
+        var (other, mine, sink) = (new Agent("a", (t, _) => Ok(t)), new Agent("b", (t, _) => Ok(t)), new Sink());
+        TaskItem[] items = [new("m0", "b", TaskStatus.Done, 0, [], [], 0, "run1", Roles.Builder, "special")];
+        var contexts = items.ToDictionary(t => t.Id, t => new TaskContextRecord(t.Id, "run1", "do it", null, null, null, null, null));
+        var o = new NexusOrchestrator(new Plan(1), other, sink);
+        await o.RestoreAsync(items, contexts, default, t => Task.FromResult<Worker?>(new Worker(mine, t.Model)));
+        await o.RequestFixAsync("m0", "make it blue", default);
+        await Until(() => mine.Calls.Count + other.Calls.Count > 0, "the fix");
+        Assert.Empty(other.Calls);
+        Assert.Equal("special", mine.Calls.Single().Model);
+    }
+
+    [Fact]
     public void The_plan_can_name_an_agent_by_number_or_text()
     {
         var r = SubTaskDeserializer.Parse("""{"subtasks":[{"module":"a","instruction":"i","owns_files":["a/**"],"depends_on":[],"worker":2},{"module":"b","instruction":"i","owns_files":["b/**"],"depends_on":[],"worker":"3"},{"module":"c","instruction":"i","owns_files":["c/**"],"depends_on":[]}]}""");

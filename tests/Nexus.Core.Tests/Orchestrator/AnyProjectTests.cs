@@ -138,6 +138,18 @@ public sealed class AnyProjectTests : IDisposable
         Assert.Equal(others, asked.Contains("at most 2 subtasks"));
     }
 
+    [Fact]
+    public async Task A_rename_does_not_hide_that_the_old_file_is_gone()
+    {
+        Put(Site, "old.txt", "a line that git can recognise again\n");
+        await SessionGit.SetUpAsync(Site);
+        var start = await Git(Site, "rev-parse", "HEAD");
+        Directory.CreateDirectory(Path.Combine(Site, "js"));
+        File.Move(Path.Combine(Site, "old.txt"), Path.Combine(Site, "js/new.txt"));
+        await Git(Site, "add", "-A"); // NEXUS does this itself when it reads the diff
+        Assert.Equal(["js/new.txt", "old.txt"], (await WorktreeScopeGuard.GetChangedFilesAsync(Site, start, default)).Order());
+    }
+
     private sealed class Quits : IAgentAdapter
     {
         public string Type => "limited";
@@ -148,6 +160,8 @@ public sealed class AnyProjectTests : IDisposable
             Put(t.WorktreePath, "js/part.js", "half");
             Put(t.WorktreePath, "index.html", "not allowed");
             Put(t.WorktreePath, "extra.txt", "not allowed");
+            Put(t.WorktreePath, ".gitignore", "extra.txt"); // hides it from git
+            File.Move(Path.Combine(t.WorktreePath, "keep.txt"), Path.Combine(t.WorktreePath, "js/keep.txt"));
             return Task.FromResult(new AgentRunResult(t.TaskId, false, null, "", "quota", FailureKind.Quota));
         }
     }
@@ -155,10 +169,11 @@ public sealed class AnyProjectTests : IDisposable
     [Fact]
     public async Task What_an_agent_changed_outside_its_limit_does_not_pass_to_the_next()
     {
-        Put(Site, "index.html", "old");
+        Put(Site, "keep.txt", "a line that git can recognise again\n"); Put(Site, "index.html", "old");
         await SessionGit.SetUpAsync(Site);
         var coordinator = new ClaudeCliCoordinator(processRunner: (_, _) => Task.FromResult(
             """<<<JSON>>>{"subtasks":[{"module":"room","instruction":"walls","owns_files":["**"],"depends_on":[]}]}<<<END>>>"""), workingDirectory: Site);
+        Assert.True(File.Exists(Path.Combine(Site, "keep.txt")));
         var (sink, writer, quits) = (new Sink(), new Writer(null), new Quits());
         var o = new NexusOrchestrator(coordinator, quits, sink);
         await o.SubmitAsync("a museum", default, new(coordinator, quits, new ShadowRepo(Path.Combine(Site, ".nexus")), Site,
@@ -168,6 +183,8 @@ public sealed class AnyProjectTests : IDisposable
         var tree = writer.Got["room"].WorktreePath;
         Assert.Equal("old", File.ReadAllText(Path.Combine(tree, "index.html")));
         Assert.False(File.Exists(Path.Combine(tree, "extra.txt")));
+        Assert.False(File.Exists(Path.Combine(tree, ".gitignore")));
+        Assert.True(File.Exists(Path.Combine(tree, "keep.txt")));
         Assert.Equal("half", File.ReadAllText(Path.Combine(tree, "js/part.js")));
     }
 

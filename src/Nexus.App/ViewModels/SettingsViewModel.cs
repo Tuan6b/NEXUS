@@ -181,6 +181,14 @@ public partial class SettingsViewModel : ObservableObject
         });
     }
 
+    // Not through the checks of the other settings: a mistake elsewhere must not leave a protection
+    // off while its switch says on.
+    private void SaveProtection(Func<NexusSettings, NexusSettings> change)
+    {
+        if (_loading || _main.Host is null) return;
+        _ = _main.GuardAsync(async () => { await Host.UpdateSettingsAsync(change); Status = "Saved"; _main.Composer.Refresh(); });
+    }
+
     // ── Providers ──────────────────────────────────────────────────────────────
 
     private List<ProviderRow> _providers = [];
@@ -539,7 +547,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _guardOn = true;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(NoGuardLog))] private IReadOnlyList<GuardRow> _guardLog = [];
     public bool NoGuardLog => GuardLog.Count == 0;
-    partial void OnGuardOnChanged(bool value) => Save(s => s with { Guard = value }, now: true);
+    partial void OnGuardOnChanged(bool value) => SaveProtection(s => s with { Guard = value });
     private async Task LoadGuardLogAsync() => GuardLog = (await Host.GuardLogAsync()).Select(n => new GuardRow(n)).ToList();
 
     // ── Environments ───────────────────────────────────────────────────────────
@@ -702,7 +710,7 @@ public partial class SettingsViewModel : ObservableObject
     [RelayCommand] private Task PickSeedAsync(SeedRow c) => SaveLookAsync(s => s with { Seed = c.Hex });
 
     partial void OnNewWorktreeChanged(bool value) => Save(s => s with { NewWorktreeByDefault = value }, now: true);
-    partial void OnPermissionChanged(int value) { if (value >= 0) Save(s => s with { DefaultPermission = Permissions.Defaults[value] }, now: true); }
+    partial void OnPermissionChanged(int value) { if (value >= 0) SaveProtection(s => s with { DefaultPermission = Permissions.Defaults[value] }); }
     partial void OnWorktreeRootChanged(string value)
     {
         if (_loading) return;

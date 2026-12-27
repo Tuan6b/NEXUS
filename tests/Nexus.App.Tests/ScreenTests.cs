@@ -219,6 +219,17 @@ public sealed class ScreenTests : IDisposable
             vm.AllowOnceCommand.Execute(s);
             Assert.True(await ask);
 
+            // "Any file" means of this project; without the guard's question too
+            ask = host.Permissions.AskAsync(s.Id, "Edit", Path.Combine(s.Model.WorkDir, "a.txt"), default);
+            await Until(() => s.HasAsk, "a question about a project file");
+            vm.AllowAlwaysCommand.Execute(s);
+            Assert.True(await ask);
+            Assert.True(await host.Permissions.AskAsync(s.Id, "Edit", Path.Combine(s.Model.WorkDir, "src", "b.txt"), default));
+            ask = host.Permissions.AskAsync(s.Id, "Edit", @"C:\Users\me\.bashrc", default);
+            await Until(() => s.HasAsk, "a question about a file elsewhere");
+            vm.DenyCommand.Execute(s);
+            Assert.False(await ask);
+
             // What the guard asks about is never covered by "any file": only this exact file
             ask = host.Permissions.AskAsync(s.Id, "Edit", @"C:\Users\me\.bashrc", default, "changes a file outside its folder");
             await Until(() => s.HasAsk, "the guard's question");

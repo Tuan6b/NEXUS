@@ -609,10 +609,15 @@ public sealed class NexusOrchestrator
     {
         if (s.Baseline is null || s.Role.Id != Roles.Builder || worker.ScopeLimit is not { Length: > 0 } limit) return;
         var worktree = WorktreePathOf(s);
-        var outside = (await WorktreeScopeGuard.GetChangedFilesAsync(worktree, s.Baseline, ct)).Where(f => !limit.Any(p => GlobMatch.Matches(p, f))).ToList();
-        if (outside.Count == 0) return;
-        await WorktreeScopeGuard.RestoreAsync(worktree, s.Baseline, outside, ct);
-        await _sink.PublishCriticalAsync(new ActivityEvent($"Task '{s.Item.Id}': undid changes outside the last agent's limit: {string.Join(", ", outside)}"), ct);
+        // Again until nothing is left: a .gitignore of its own hides files until it is gone itself.
+        for (var round = 0; ; round++)
+        {
+            var outside = (await WorktreeScopeGuard.GetChangedFilesAsync(worktree, s.Baseline, ct)).Where(f => !limit.Any(p => GlobMatch.Matches(p, f))).ToList();
+            if (outside.Count == 0) return;
+            if (round == 5) throw new InvalidOperationException($"still there: {string.Join(", ", outside)}");
+            await WorktreeScopeGuard.RestoreAsync(worktree, s.Baseline, outside, ct);
+            await _sink.PublishCriticalAsync(new ActivityEvent($"Task '{s.Item.Id}': undid changes outside the last agent's limit: {string.Join(", ", outside)}"), ct);
+        }
     }
 
     private async Task<bool> EscalateAsync(TaskState s, string reason, CancellationToken ct)
@@ -741,7 +746,8 @@ public sealed class NexusOrchestrator
                     };
                 _runs[t.RunId] = run;
 
-                var worker = Open(t.Status) && workerFor is not null ? await workerFor(t) : null;
+                // Finished ones too: a fix the user asks for later is work for the same agent.
+                var worker = workerFor is not null && t.Status is not (TaskStatus.Merged or TaskStatus.Rejected) ? await workerFor(t) : null;
                 var state = new TaskState(t, c.Instruction, run, worker ?? DefaultWorker(_adapter, _settings))
                 {
                     Finished = t.Status is TaskStatus.Done or TaskStatus.Passed or TaskStatus.Flagged,

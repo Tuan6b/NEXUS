@@ -229,7 +229,7 @@ public static class GuardRules
         IPAddress[] ips;
         if (IPAddress.TryParse(host, out var ip)) ips = [ip];
         else if (host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal)) ips = [IPAddress.Loopback];
-        else if (!host.Contains('.') || host.EndsWith(".local", StringComparison.Ordinal) || host.EndsWith(".internal", StringComparison.Ordinal)) return network;
+        else if (IsNetworkName(host)) return network;
         else ips = lookup(host);
 
         ips = [.. ips.Select(a => a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a)];
@@ -241,6 +241,19 @@ public static class GuardRules
         return ips.Any(IsPrivate) ? network : Judgement.Ok;
     }
 
+    private static bool IsNetworkName(string host) =>
+        !host.Contains('.') || new[] { ".local", ".internal", ".lan", ".home.arpa" }.Any(e => host.EndsWith(e, StringComparison.Ordinal));
+
+    // A server on this computer or in this network. One that can't be found counts too: nobody knows that it is not.
+    internal static bool IsNear(Uri u, Func<string, IPAddress[]>? lookup = null)
+    {
+        var host = u.IdnHost.Trim('[', ']').TrimEnd('.').ToLowerInvariant();
+        if (u.IsLoopback || host.EndsWith(".localhost", StringComparison.Ordinal)) return true;
+        if (!IPAddress.TryParse(host, out var ip) && IsNetworkName(host)) return true;
+        var ips = ip is not null ? [ip] : (lookup ?? Lookup)(host);
+        return ips.Length == 0 || ips.Any(a => IsPrivate(a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a));
+    }
+
     private static IPAddress[] Lookup(string host)
     {
         try { return Dns.GetHostAddressesAsync(host).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult(); }
@@ -249,7 +262,7 @@ public static class GuardRules
 
     private static bool IsHere(IPAddress ip) => IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any);
 
-    internal static bool IsPrivate(IPAddress ip)
+    private static bool IsPrivate(IPAddress ip)
     {
         var b = ip.GetAddressBytes();
         return IsHere(ip) || (b.Length == 4

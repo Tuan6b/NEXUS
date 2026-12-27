@@ -43,10 +43,19 @@ public class ProviderTests
     [InlineData("ollama", null, true)]
     [InlineData("mine", "http://192.168.1.20:8000/v1", true)]
     [InlineData("mine", "http://[::1]:8000/v1", true)]
+    [InlineData("mine", "http://gpu-box:8000/v1", true)]
+    [InlineData("mine", "http://gpu.lan:8000/v1", true)]
+    [InlineData("mine", "https://home.example/v1", true)] // a public name for a machine at home
+    [InlineData("mine", "https://gone.example/v1", true)] // can't tell, so the code stays
     [InlineData("mine", "https://api.example.com/v1", false)]
     [InlineData("deepseek", null, false)]
     public void A_model_on_the_users_own_computer_is_known_as_such(string id, string? url, bool local) =>
-        Assert.Equal(local, (P(id) with { BaseUrl = url }).IsLocal);
+        Assert.Equal(local, (P(id) with { BaseUrl = url }).IsLocal(host => host switch
+        {
+            "home.example" => [System.Net.IPAddress.Parse("192.168.1.9")],
+            "gone.example" => [],
+            _ => [System.Net.IPAddress.Parse("93.184.215.14")],
+        }));
 
     [Fact]
     public void A_silent_model_is_followed_by_the_next_one_and_then_by_another_provider()

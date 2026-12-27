@@ -116,7 +116,7 @@ public static class WorktreeMerger
     {
         try
         {
-            var tracked = await GitAsync(repoRoot, ["diff", "--name-only", baseHash], ct);
+            var tracked = await GitAsync(repoRoot, ["diff", "--no-renames", "--name-only", baseHash], ct);
             var untracked = await GitAsync(repoRoot, ["ls-files", "--others", "--exclude-standard"], ct);
             // NEXUS's own earlier merges (another module of the same run) and its .nexus/ state
             // dir are not dev edits — counting them would raise the notice on every approve.
