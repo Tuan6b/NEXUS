@@ -13,12 +13,22 @@ internal static class CliWorkerRunner
     private static readonly System.Text.RegularExpressions.Regex Talk = new(@"^\{""type"":""(stream_event|assistant|user)""");
 
     public static async Task<AgentRunResult> RunAsync(
-        ProcessStartInfo psi, AgentTask task, WorkerReportBridge bridge, GuardWatch? watch, CancellationToken ct)
+        ProcessStartInfo psi, AgentTask task, WorkerReportBridge bridge, GuardWatch? watch, CancellationToken ct, IEnumerable<string>? secrets = null)
     {
         var context = bridge.GetContext(task.TaskId);
-        try { return await RunOnceAsync(psi, task, bridge, watch, ct); }
+        try
+        {
+            var result = await RunOnceAsync(psi, task, bridge, watch, ct);
+            // It ends up in the log and the conversation, and a provider may quote the key it refused.
+            return result with { Error = WithoutKeys(result.Error, secrets ?? []) };
+        }
         finally { bridge.End(context); }
     }
+
+    // The known ones first and whole, the longest before a shorter one inside it: Redact goes by the
+    // usual shapes and could leave the rest of a key standing.
+    internal static string? WithoutKeys(string? text, IEnumerable<string> secrets) => text is null ? null :
+        Guard.GuardRules.Redact(secrets.Where(s => s.Length >= 8).OrderByDescending(s => s.Length).Aggregate(text, (t, s) => t.Replace(s, "[key removed]")));
 
     // The prompt goes in through standard input: Windows allows only 32,000 characters of arguments,
     // and what the team remembers can be more. Both CLIs read it to the end first.
@@ -118,9 +128,8 @@ internal static class CliWorkerRunner
             Success: false,
             DiffPath: null,
             RawStdout: stdout,
-            // It ends up in the log and the conversation, and a provider may quote the key it refused.
-            Error: Guard.GuardRules.Redact($"Agent exited (code {process.ExitCode}) without reporting completion via MCP. " +
-                   $"stderr: {(stderr.Trim() is { Length: > 0 } said ? said : ErrorIn(stdout))}"),
+            Error: $"Agent exited (code {process.ExitCode}) without reporting completion via MCP. " +
+                   $"stderr: {(stderr.Trim() is { Length: > 0 } said ? said : ErrorIn(stdout))}",
             Kind: Quality.WorkerVerifier.IsQuota("", stdout + stderr) ? FailureKind.Quota : FailureKind.NoReport);
     }
 }

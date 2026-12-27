@@ -220,14 +220,20 @@ public sealed class AnyProjectTests : IDisposable
         // Test tools hide their own folders from git, which is not the agent's doing. When it does the same, it is.
         ctx = ctx with { OwnsFiles = ["app.js", "package.json"] };
         Assert.True((await Check(new() { Test = OperatingSystem.IsWindows() ? "mkdir .cache\necho *> \".cache\\.gitignore\"" : "mkdir .cache\necho '*' > .cache/.gitignore" })).Success);
-        Assert.True(File.Exists(Path.Combine(tree, ".cache", ".gitignore")));
+        Assert.False(Directory.Exists(Path.Combine(tree, ".cache")));
+        // Nor can code that runs in the tests prepare a hiding place, in the main folder or next to the agent's files
+        Assert.True((await Check(new() { Test = OperatingSystem.IsWindows() ? "echo *> .gitignore\necho x> hidden.txt" : "echo '*' > .gitignore\necho x > hidden.txt" })).Success);
+        Assert.False(File.Exists(Path.Combine(tree, ".gitignore")) || File.Exists(Path.Combine(tree, "hidden.txt")));
+        Assert.True(File.Exists(Path.Combine(tree, "app.js")));
+        // What a rule that everybody can see hides is nobody's trick
+        Put(tree, "node_modules/x/.gitignore", "*");
         Assert.True((await Check(null)).Success);
         Put(tree, "lib/evil.js", "x");
         Put(tree, "lib/.gitignore", "*");
         var hidden = await Check(null);
         Assert.Equal(FailureKind.ScopeViolation, hidden.Kind);
         Assert.Contains("lib/.gitignore", hidden.Error);
-        Assert.DoesNotContain(".cache", hidden.Error);
+        Assert.DoesNotContain("node_modules", hidden.Error);
         Directory.Delete(Path.Combine(tree, "lib"), true);
 
         // "**" is everything the agent made, not the worktree's own .git or what was installed

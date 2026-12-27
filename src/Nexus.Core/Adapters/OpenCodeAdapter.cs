@@ -79,8 +79,7 @@ public sealed class OpenCodeAdapter : IAgentAdapter
         // OpenCode has web search only with this switch. The queries go to Exa, its search service.
         if (role.Tools.Contains("WebSearch")) psi.Environment["OPENCODE_ENABLE_EXA"] = "1";
 
-        var result = await CliWorkerRunner.RunAsync(psi, task, _bridge, watch, ct);
-        return result with { Error = WithoutSecrets(result.Error, _secrets.Values) };
+        return await CliWorkerRunner.RunAsync(psi, task, _bridge, watch, ct, _secrets.Values);
     }
 
     // A provider connected in NEXUS brings everything along. OpenCode won't start at all with a mistake
@@ -97,10 +96,6 @@ public sealed class OpenCodeAdapter : IAgentAdapter
         catch (IOException) { } // another agent that starts now writes the same
         psi.Environment["XDG_CONFIG_HOME"] = home;
     }
-
-    // Keys of any shape; Redact knows only some.
-    internal static string? WithoutSecrets(string? text, IEnumerable<string> secrets) =>
-        secrets.Where(s => s.Length >= 8).Aggregate(text, (t, s) => t?.Replace(s, "[key removed]"));
 
     // Passed inline (OPENCODE_CONFIG_CONTENT), which wins over the project's own config: nothing is
     // written into the worktree, so an agent can't loosen its own limits either. Internal so it's

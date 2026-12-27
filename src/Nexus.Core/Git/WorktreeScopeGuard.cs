@@ -70,26 +70,48 @@ public static class WorktreeScopeGuard
     }
 
     // The changed files and those .gitignore files that git doesn't list because one of them says so:
-    // with such a file an agent could hide what it wrote. Test tools make them too (.pytest_cache, venv),
-    // so the ones NEXUS's own commands left behind don't count.
-    public static async Task<IReadOnlyList<string>> GetAgentFilesAsync(string worktreePath, string baselineHash, CancellationToken ct)
+    // with such a file an agent could hide what it wrote.
+    public static async Task<IReadOnlyList<string>> GetAgentFilesAsync(string worktreePath, string baselineHash, CancellationToken ct) =>
+        (await GetChangedFilesAsync(worktreePath, baselineHash, ct)).Union(await SelfHiddenAsync(worktreePath, ct)).ToList();
+
+    // After NEXUS ran commands: removes everything that is new since agentFiles were listed. Test tools
+    // hide their folders the same way (.pytest_cache, venv), so those must not stay and look like the agent's.
+    public static async Task CleanUpAsync(string worktreePath, string baselineHash, IReadOnlyList<string> agentFiles, CancellationToken ct)
     {
-        var note = await LeftBehindNoteAsync(worktreePath, ct);
-        string[] left = File.Exists(note) ? await File.ReadAllLinesAsync(note, ct) : [];
-        return (await GetChangedFilesAsync(worktreePath, baselineHash, ct)).Union((await HiddenIgnoreFilesAsync(worktreePath, ct)).Except(left)).ToList();
+        for (var round = 0; round < 5; round++) // a removed .gitignore can bring more to light
+        {
+            foreach (var file in (await SelfHiddenAsync(worktreePath, ct)).Except(agentFiles))
+            {
+                var folder = file.Contains('/') ? file[..(file.LastIndexOf('/') + 1)] : "";
+                var whole = folder.Length > 0 && !agentFiles.Any(f => f.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+                    && (await GitAsync(worktreePath, ["ls-files", "--", $":(literal){folder}"], ct)).Trim().Length == 0;
+                try
+                {
+                    if (whole) Directory.Delete(Path.Combine(worktreePath, folder), true);
+                    else File.Delete(Path.Combine(worktreePath, file));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // still in use: the next check reports it
+            }
+            var left = (await GetChangedFilesAsync(worktreePath, baselineHash, ct)).Except(agentFiles).ToList();
+            if (left.Count == 0) return;
+            await RestoreAsync(worktreePath, baselineHash, left, ct);
+        }
     }
 
-    // Call it after NEXUS ran commands in the worktree, and only when the agent's files passed before.
-    public static async Task NoteLeftBehindAsync(string worktreePath, CancellationToken ct) =>
-        await File.WriteAllLinesAsync(await LeftBehindNoteAsync(worktreePath, ct), await HiddenIgnoreFilesAsync(worktreePath, ct), ct);
-
-    // In git's own folder for this worktree, which is not in the agent's.
-    private static async Task<string> LeftBehindNoteAsync(string worktreePath, CancellationToken ct) =>
-        Path.Combine(worktreePath, (await GitAsync(worktreePath, ["rev-parse", "--git-path", "nexus-left-behind"], ct)).Trim());
-
-    private static async Task<IReadOnlyList<string>> HiddenIgnoreFilesAsync(string worktreePath, CancellationToken ct) =>
-        (await GitAsync(worktreePath, ["ls-files", "--others", "--ignored", "--exclude-standard", "--", ":(glob,icase)**/.gitignore"], ct))
-        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    // .gitignore files that are hidden by a hidden one, mostly themselves. Those in node_modules and the
+    // like are hidden by a rule everybody can see.
+    private static async Task<IReadOnlyList<string>> SelfHiddenAsync(string worktreePath, CancellationToken ct)
+    {
+        var hidden = (await GitAsync(worktreePath, ["-c", "core.quotePath=false", "ls-files", "--others", "--ignored", "--exclude-standard", "--", ":(glob,icase)**/.gitignore"], ct))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var found = new List<string>();
+        foreach (var some in hidden.Chunk(100)) // Windows limits the arguments
+            foreach (var line in (await GitAsync(worktreePath, ["-c", "core.quotePath=false", "check-ignore", "-v", "--", .. some], ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                // "<file with the rule>:<line>:<rule>\t<path>"
+                if (line.LastIndexOf('\t') is > 0 and var tab && System.Text.RegularExpressions.Regex.Match(line[..tab], @"^(.+?):\d+:") is { Success: true } rule && hidden.Contains(rule.Groups[1].Value))
+                    found.Add(line[(tab + 1)..].Trim());
+        return found;
+    }
 
     // Puts files back to how they were at the baseline; the ones that did not exist then are deleted.
     public static async Task RestoreAsync(string worktreePath, string baselineHash, IReadOnlyList<string> files, CancellationToken ct)

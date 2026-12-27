@@ -86,9 +86,12 @@ public class ProviderTests
     public void Only_an_OpenCode_that_NEXUS_can_drive_counts_as_installed(string id, string says, bool usable) =>
         Assert.Equal(usable, Nexus.Core.Adapters.AgentCatalog.WrongVersion(Nexus.Core.Adapters.AgentCatalog.Get(id), says) is null);
 
-    [Fact]
-    public void A_key_that_a_provider_quotes_is_not_passed_on() =>
-        Assert.Equal("401: [key removed] is wrong", Nexus.Core.Adapters.OpenCodeAdapter.WithoutSecrets("401: odd.shaped.key.1 is wrong", ["odd.shaped.key.1", ""]));
+    [Theory]
+    [InlineData("odd.shaped.key.1", "")]
+    [InlineData("sk-" + "abcdefghijklmnopqrstuvwxyz.the-rest", "")] // only its start has a usual shape
+    [InlineData("odd.shaped.key.1.longer", "odd.shaped.key.1")]
+    public void A_key_that_a_provider_quotes_is_not_passed_on(string key, string other) =>
+        Assert.Equal("401: [key removed] is wrong", Nexus.Core.Adapters.CliWorkerRunner.WithoutKeys($"401: {key} is wrong", [other, key]));
 
     [Fact]
     public void Auto_picks_the_strongest_model_that_can_be_used()
